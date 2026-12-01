@@ -319,3 +319,13 @@
   .pd-act-tag { flex-direction: row; align-items: baseline; gap: 6px; }
   .pd-act-main { font-size: 16px; }
 }
+
+/* 營收選股決策小卡 */
+.pd-dcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.pd-dcard { padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); cursor: pointer; font-size: 13px; line-height: 1.55; }
+.pd-dcard.is-buy { border-color: color-mix(in srgb, #ef4444 45%, transparent); }
+.pd-dcard header { display: flex; align-items: baseline; gap: 6px; font-size: 14px; }
+.pd-dcard p { margin: 6px 0 0; }
+.pd-dbadge { margin-left: auto; font-weight: 700; font-size: 13px; }
+.pd-dnote { opacity: 0.85; }
+.pd-devents { margin: 6px 0 0; padding-left: 16px; font-size: 12px; opacity: 0.85; }

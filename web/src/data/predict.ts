@@ -49,7 +49,7 @@ export interface RevStocks {
   /** 歷史上各種決定之後一個月的平均報酬、贏加權指數的比例。 */
   decisionStats?: Record<string, { n: number; avg: number | null; win: number | null }>;
   /** 今天收盤後對前 30 名的決定。 */
-  decisions?: Array<{ code: string; name: string; rank: number; action: 'buy' | 'watch' | 'skip'; reason: string; notes: string[] }>;
+  decisions?: Array<{ code: string; name: string; rank: number; action: 'buy' | 'watch' | 'skip'; reason: string; notes: string[]; events?: Array<[string, string, string]> }>;
   /** 每日決策紀錄（事前存檔）與之後的實際表現。 */
   log?: {
     days: number;

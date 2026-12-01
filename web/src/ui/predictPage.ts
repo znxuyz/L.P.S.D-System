@@ -416,11 +416,17 @@ const ACT: Record<string, [string, string]> = { buy: ['買進', 'up'], watch: ['
 function decisionsHtml(r: RevStocks): string {
   const ds = r.decisions ?? [];
   const pct = (v: number | null | undefined, d = 1) => (v == null ? '—' : pctTxt(v, d));
+  // 每一檔一張小卡：決定、原因、要注意的地方、近期重大訊息（只當參考）、下次換股日
+  const card = (d: (typeof ds)[number]) => `<article class="pd-dcard is-${d.action}" data-code="${esc(d.code)}" tabindex="0">
+      <header><span class="muted">#${d.rank}</span> <b>${esc(d.code)}</b> ${esc(d.name)}<span class="pd-dbadge ${ACT[d.action][1]}">${ACT[d.action][0]}</span></header>
+      <p>${esc(d.reason)}</p>
+      ${d.notes.length ? `<p class="pd-dnote">⚠️ ${esc(d.notes.join('、'))}</p>` : ''}
+      ${d.events?.length ? `<ul class="pd-devents">${d.events.map(([dt, , sub]) => `<li><span class="muted">${esc(dt.slice(5))}</span> ${esc(sub)}</li>`).join('')}</ul>` : ''}
+    </article>`;
   const today = ds.length
-    ? `<details class="pd-more" open><summary>今天收盤後的決定（前 ${ds.length} 名，每一檔都記錄下來，之後追蹤結果）</summary>
-      <div class="pd-table-wrap"><table class="pd-table"><thead><tr><th>#</th><th>股票</th><th>決定</th><th>原因</th></tr></thead><tbody>${ds
-        .map((d) => `<tr data-code="${esc(d.code)}" tabindex="0"><td class="num muted">${d.rank}</td><td><b>${esc(d.code)}</b> ${esc(d.name)}</td><td class="${ACT[d.action][1]}"><b>${ACT[d.action][0]}</b></td><td class="muted">${esc(d.reason)}${d.notes.length ? `<br><small>注意：${esc(d.notes.join('、'))}</small>` : ''}</td></tr>`)
-        .join('')}</tbody></table></div></details>`
+    ? `<details class="pd-more" open><summary>今天收盤後的決定（前 ${ds.length} 名，每一檔都記錄下來，之後追蹤結果；下次換股 ${esc(r.nextRebalance)}）</summary>
+      <p class="muted pd-small">「買」＝下次換股日會買進（大盤在 200 日均線之上時）；小卡下方是近一個月的重大訊息，只當參考，不影響決定。點小卡看個股預測。</p>
+      <div class="pd-dcards">${ds.map(card).join('')}</div></details>`
     : '';
   const lg = r.log;
   const sumRow = (k: 'buy' | 'watch' | 'skip') => {
@@ -720,7 +726,7 @@ function draw(root: HTMLElement, onStock: (code: string) => void): void {
 
   bindStockForecast(root, d.revStocks);
   // 點股票跳到個股分析
-  root.querySelectorAll<HTMLElement>('tr[data-code]').forEach((tr) => {
+  root.querySelectorAll<HTMLElement>('tr[data-code], .pd-dcard[data-code]').forEach((tr) => {
     const go = () => onStock(tr.dataset.code!);
     tr.addEventListener('click', go);
     tr.addEventListener('keydown', (e) => (e.key === 'Enter' ? go() : undefined));
