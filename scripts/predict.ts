@@ -1053,7 +1053,17 @@ const revOut = (() => {
     calib: { deciles, zq, coverage, horizon: 21 },
     // 歷史上各種決定之後一個月的平均報酬、贏加權指數的比例（看「不買」的判斷對不對）
     decisionStats: Object.fromEntries(Object.entries(dstat).map(([k, g]) => [k, { n: g.n, avg: r4(g.sum / g.n), win: r4(g.win / g.n) }])),
-    decisions: decide(now, aboveMa200(T - 1), isRebalanceDate(nd, cal[T - 1])).map((x) => ({ ...x, name: names[x.code] ?? '' })),
+    // 每檔附近 30 天的重大訊息（只當參考，不影響決定）
+    decisions: (() => {
+      const evDays = cal.slice(Math.max(0, T - 22), T);
+      const evOf = new Map<string, Array<[string, string, string]>>();
+      for (const day of evDays)
+        for (const [code, type, subject] of read<Array<[string, string, string]>>(join(dir, 'events', `${day}.json`), []))
+          (evOf.get(code) ?? evOf.set(code, []).get(code)!).push([day, type, subject.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).slice(0, 80)]);
+      // 例行公告（財報通過、法說會、董事異動、背書保證⋯）不列，留下真正可能影響股價的
+      const routine = /財務報告|財務報表|財報|法人說明會|法說會|投資人說明會|受邀|董事會決議日期|背書保證|資金貸與|庫藏股|注意交易資訊|媒體報導|獨立董事|委員會|代理發言人|發言人|會計主管|財務主管|股東常會|除息|除權|公告本公司.*名稱/;
+      return decide(now, aboveMa200(T - 1), isRebalanceDate(nd, cal[T - 1])).map((x) => ({ ...x, name: names[x.code] ?? '', events: (evOf.get(x.code) ?? []).filter((e) => e[1] || !routine.test(e[2])).slice(-2).reverse() }));
+    })(),
     top: now.picks.map((x) => ({ code: x.code, name: names[x.code] ?? '', close: r4(stocks[sIdx.get(x.code)!].close[T - 1]), score: Math.round(x.score * 100), vals: Object.fromEntries(Object.entries(x.vals).map(([k, v]) => [k, r4(v)])) })),
     backtest: { from: periods[0]?.[0] ?? null, to: cal[rbs.at(-1) ?? T - 1], periods: periods.length, total: r4(comp(periods.map((p) => p[1]))), market: r4(comp(periods.map((p) => p[2]))), win: r4(periods.filter((p) => p[1] > p[2]).length / (periods.length || 1)), years, curve },
   };
