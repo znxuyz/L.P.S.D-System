@@ -29,7 +29,7 @@ type Paper = {
   benchmark: number;
   positions: Array<{ code: string; name: string }>;
   holdings?: { trend: { value: number; cash: number; price: number | null } };
-  trend?: { nextHold: boolean; nextWeight?: number; bottomLeft?: number; ratio?: number | null; ma: number; dist: number; asOf: string };
+  trend?: { nextHold: boolean; nextWeight?: number; bottomLeft?: number; ratio?: number | null; ma: number; dist: number; asOf: string; inTrend?: boolean; upRun?: number; dnRun?: number; band?: number; conf?: number };
 };
 type Rev = { rebalanceTomorrow: boolean; nextRebalance: string; trendOk: boolean; top: Array<{ code: string; name: string }>; decisions?: Array<{ code: string; name: string; action: string }> };
 const paper = read<Paper>('paper.json');
@@ -55,14 +55,16 @@ if (tgt === 0 && cur > 0) (l = '全部賣出 00631L'), (act = true);
 else if (tgt > 0 && cur === 0) (l = `買進 00631L（這一半資金的 ${Math.round(tgt * 100)}%，約 ${n0(val * tgt)} 元）`), (act = true);
 else if (tgt > 0 && Math.abs(tgt - cur) > 0.2) (l = `00631L 調整到 ${Math.round(tgt * 100)}%（目前 ${Math.round(cur * 100)}%）`), (act = true);
 else if (tgt > 0) l = `續抱 00631L（約 ${Math.round(cur * 100)}%）`;
-else l = '不買，持有現金';
+else l = '不持有（手上有就開盤賣出）';
 const gap = (Math.abs(tr.dist) * 100).toFixed(1);
+const band = tr.band ?? 0;
+const conf = tr.conf ?? 1;
 const lWhen =
   tgt > 0
-    ? tr.dist >= 0
-      ? `賣出條件：加權指數收盤跌破 200 日均線 ${n0(tr.ma)}（現在高 ${gap}%）`
-      : `抄底期還剩 ${tr.bottomLeft ?? 0} 天，到期仍在 200 日均線 ${n0(tr.ma)} 之下就賣`
-    : `買進條件：加權指數站回 200 日均線 ${n0(tr.ma)}（現在低 ${gap}%），或融資維持率跌破 140%（${tr.ratio != null ? `現在 ${tr.ratio.toFixed(1)}%` : '還沒公布'}）`;
+    ? tr.inTrend !== false
+      ? `賣出條件：加權指數連續 ${conf} 天收在 ${n0(tr.ma * (1 - band))} 以下（200 日均線下方 ${Math.round(band * 100)}%）${tr.dnRun ? `，已 ${tr.dnRun} 天` : ''}`
+      : `抄底期還剩 ${tr.bottomLeft ?? 0} 天，到期還沒站上均線就賣`
+    : `買進條件：加權指數連續 ${conf} 天收在 ${n0(tr.ma * (1 + band))} 以上（200 日均線上方 ${Math.round(band * 100)}%，現在${tr.dist >= 0 ? '高' : '低'}於均線 ${gap}%${tr.upRun ? `，已 ${tr.upRun} 天` : ''}），或融資維持率跌破 140%（${tr.ratio != null ? `現在 ${tr.ratio.toFixed(1)}%` : '還沒公布'}）`;
 let r = '';
 if (rev) {
   const names = (xs: Array<{ code: string; name: string }>) => xs.map((x) => `${x.code} ${x.name}`).join('、');

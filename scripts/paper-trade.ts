@@ -163,6 +163,39 @@ const volMed: number[] = [];
   volMed.push(sorted.length ? sorted[Math.floor(sorted.length / 2)] : NaN);
 }
 /**
+ * 進出場加緩衝與確認（減少在均線附近來回被洗）：收盤高於 200 日均線 1% 以上「連續 3 天」才算站上（隔天開盤買），
+ * 低於均線 1% 以上連續 3 天才算跌破（隔天開盤賣），其他時候維持原本的狀態。TREND_BAND=0、TREND_CONF=1 就是舊規則（比較用）。
+ * 研究（加權指數 ×2 模擬、含成本、依波動調整）：開發期 2020-11～2025-10 年化 +27.3% → +29.8%、進出 19 → 7 次；
+ * 保留期 2025-11～ +40.9% → +46.2%；緩衝 1～2%、確認 1～5 天整區都比舊規則好（不是剛好挑到一組）。
+ * 2010～2019（閉眼測試已經看過答案，只當參考、沒拿來挑參數）：+1.0% → +2.4%，仍輸加權指數 +4.1%。
+ */
+const BAND = Number(process.env.TREND_BAND ?? 0.01);
+const CONF = Math.max(1, Number(process.env.TREND_CONF ?? 3));
+/** inTrend[i]：第 i 天收盤後是不是「站上」狀態；upRun／dnRun：連續幾天在緩衝帶之外。 */
+const inTrend: boolean[] = [];
+const upRun: number[] = [];
+const dnRun: number[] = [];
+{
+  let on = false;
+  let up = 0;
+  let dn = 0;
+  let sum = 0;
+  for (let i = 0; i < taiex.length; i++) {
+    sum += taiex[i][4] - (i >= MA_N ? taiex[i - MA_N][4] : 0);
+    const m = i >= MA_N - 1 ? sum / MA_N : NaN;
+    const cl = taiex[i][4];
+    up = Number.isFinite(m) && cl > m * (1 + BAND) ? up + 1 : 0;
+    dn = Number.isFinite(m) && cl < m * (1 - BAND) ? dn + 1 : 0;
+    if (!on && up >= CONF) on = true;
+    else if (on && dn >= CONF) on = false;
+    inTrend.push(on);
+    upRun.push(up);
+    dnRun.push(dn);
+  }
+}
+const trendOn = (i: number) => i >= 0 && !!inTrend[i];
+
+/**
  * 跌破 200 日均線後的「斷頭抄底」：大盤融資維持率收盤後跌破 140%（市場慣用的斷頭恐慌線，不是我們調出來的），
  * 接下來 BOTTOM_HOLD（預設 20）個交易日即使在均線之下也持有 00631L（比例一樣依波動調整，崩跌時波動大、自然買得少）；
  * 期間站回均線就回到一般規則。BOTTOM=0 關掉（比較用）。
@@ -181,7 +214,7 @@ const bottomLeft: number[] = [];
 {
   let k = 0;
   for (let i = 0; i < taiex.length; i++) {
-    const below = i >= MA_N - 1 && !aboveMa(i);
+    const below = i >= MA_N - 1 && !trendOn(i);
     const r = ratioOf.get(taiex[i][0]);
     if (!below) k = 0;
     else if (BOTTOM && r != null && r < BOTTOM_TH) k = BOTTOM_HOLD;
@@ -191,7 +224,7 @@ const bottomLeft: number[] = [];
 }
 /** 第 i 天收盤後算出的「下一個交易日」00631L 持有比例（0～1）。 */
 const trendWeight = (i: number) => {
-  if (!aboveMa(i) && !bottomLeft[i]) return 0;
+  if (!trendOn(i) && !bottomLeft[i]) return 0;
   if (!VOL_TARGET) return 1;
   const w = volMed[i + 1] / vol20[i];
   return Number.isFinite(w) ? Math.max(0, Math.min(1, w)) : 1;
@@ -266,7 +299,7 @@ if (startIdx > 0) {
       if ((full && want !== cur && (want === 0 ? trShares > 0 : want >= 0.2)) || (!full && Math.abs(want - cur) > 0.2)) {
         const target = maxShares(L[0], want * val);
         const diff = target - trShares;
-        const why = want === 0 ? (trSince && bottomLeft[i - 2] === 1 ? '抄底期結束、仍在 200 日均線之下，換現金' : '加權指數昨天跌破 200 日均線，換現金') : cur === 0 ? (bottomLeft[i - 1] && !aboveMa(i - 1) ? `融資維持率跌破 ${BOTTOM_TH}%（斷頭潮），均線下抄底 ${BOTTOM_HOLD} 天（持有 ${Math.round(want * 100)}%）` : `加權指數在 200 日均線之上，買進（持有 ${Math.round(want * 100)}%）`) : `波動變化，持有比例 ${Math.round(cur * 100)}% → ${Math.round(want * 100)}%`;
+        const why = want === 0 ? (trSince && bottomLeft[i - 2] === 1 ? '抄底期結束、仍在 200 日均線之下，換現金' : `加權指數連續 ${CONF} 天低於 200 日均線 ${BAND * 100}% 以上，換現金`) : cur === 0 ? (bottomLeft[i - 1] && !trendOn(i - 1) ? `融資維持率跌破 ${BOTTOM_TH}%（斷頭潮），均線下抄底 ${BOTTOM_HOLD} 天（持有 ${Math.round(want * 100)}%）` : `加權指數連續 ${CONF} 天高於 200 日均線 ${BAND * 100}% 以上，買進（持有 ${Math.round(want * 100)}%）`) : `波動變化，持有比例 ${Math.round(cur * 100)}% → ${Math.round(want * 100)}%`;
         if (diff > 0) {
           const cost = buyCost(L[0], diff);
           trCash -= cost;
@@ -338,7 +371,7 @@ const out = {
   // 趨勢部位：目前持有什麼、下一個交易日該持有什麼（看最新收盤與 200 日均線）
   trend: (() => {
     const li = cal.length - 1;
-    return { holding: trShares > 0, since: trSince, nextHold: aboveMa(li) || bottomLeft[li] > 0, bottomLeft: bottomLeft[li], ratio: [...ratioOf.entries()].filter(([d]) => d <= cal[li]).at(-1)?.[1] ?? null, nextWeight: r5(trendWeight(li)), vol20: r5(vol20[li]), volMed: r5(volMed[li + 1] ?? volMed[li]), close: r2(taiex[li][4]), ma: r2(maOf(li)), dist: r5(taiex[li][4] / maOf(li) - 1), asOf: cal[li] };
+    return { holding: trShares > 0, since: trSince, nextHold: trendOn(li) || bottomLeft[li] > 0, inTrend: trendOn(li), upRun: upRun[li], dnRun: dnRun[li], band: BAND, conf: CONF, bottomLeft: bottomLeft[li], ratio: [...ratioOf.entries()].filter(([d]) => d <= cal[li]).at(-1)?.[1] ?? null, nextWeight: r5(trendWeight(li)), vol20: r5(vol20[li]), volMed: r5(volMed[li + 1] ?? volMed[li]), close: r2(taiex[li][4]), ma: r2(maOf(li)), dist: r5(taiex[li][4] / maOf(li) - 1), asOf: cal[li] };
   })(),
   monthly,
   curve: equityRows,
