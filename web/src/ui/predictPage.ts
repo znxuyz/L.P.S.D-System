@@ -176,14 +176,18 @@ function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | 
   else if (tgt > 0 && cur === 0) (lAct = `買進 00631L（這一半資金的 ${pctW(tgt)}）`), (lCls = 'up');
   else if (tgt > 0 && Math.abs(tgt - cur) > 0.2) (lAct = `00631L 調整到 ${pctW(tgt)}（目前 ${pctW(cur)}）`), (lCls = tgt > cur ? 'up' : 'down');
   else if (tgt > 0) (lAct = `續抱 00631L（約 ${pctW(cur)}）`), (lCls = 'up');
-  else (lAct = '不買，持有現金'), (lCls = 'muted');
+  else (lAct = '不持有 00631L（手上有就開盤賣出）'), (lCls = 'muted');
   const amt = tgt > 0 && trVal > 0 ? `約 ${num(trVal * tgt, 0)} 元${px ? `（${num(Math.floor((trVal * tgt) / px), 0)} 股 × ${num(px, 2)}）` : ''}` : '';
+  const band = tr.band ?? 0;
+  const conf = tr.conf ?? 1;
+  const up = num(tr.ma * (1 + band), 0);
+  const dn = num(tr.ma * (1 - band), 0);
   const lWhen =
     tgt > 0
-      ? tr.dist >= 0
-        ? `<b>什麼時候賣</b>：加權指數收盤跌破 200 日均線 ${ma}（現在高 ${gap}%）→ 隔天開盤全部賣。`
-        : `<b>什麼時候賣</b>：斷頭抄底還剩 ${tr.bottomLeft ?? 0} 個交易日；到期時加權指數仍在 200 日均線 ${ma} 之下就隔天開盤賣（站回均線就續抱）。`
-      : `<b>什麼時候買</b>：加權指數收盤站回 200 日均線 ${ma}（現在低 ${gap}%），或大盤融資維持率跌破 140%（${tr.ratio != null ? `現在 ${num(tr.ratio, 1)}%` : '還沒公布'}，斷頭潮）→ 隔天開盤買。`;
+      ? tr.inTrend !== false
+        ? `<b>什麼時候賣</b>：加權指數收盤連續 ${conf} 天低於 ${dn}（200 日均線 ${ma} 下方 ${num(band * 100, 0)}%）→ 隔天開盤全部賣${tr.dnRun ? `（已經 ${tr.dnRun} 天）` : ''}。`
+        : `<b>什麼時候賣</b>：斷頭抄底還剩 ${tr.bottomLeft ?? 0} 個交易日；到期時還沒「連續 ${conf} 天站上 ${up}」就隔天開盤賣。`
+      : `<b>什麼時候買</b>：加權指數收盤連續 ${conf} 天高於 ${up}（200 日均線 ${ma} 上方 ${num(band * 100, 0)}%，現在${tr.dist >= 0 ? '高' : '低'}於均線 ${gap}%${tr.upRun ? `，已經 ${tr.upRun} 天` : ''}），或大盤融資維持率跌破 140%（${tr.ratio != null ? `現在 ${num(tr.ratio, 1)}%` : '還沒公布'}，斷頭潮）→ 隔天開盤買。`;
   // 營收選股
   let rAct = '';
   let rWhen = '';
@@ -216,7 +220,7 @@ function paperHtml(p: PaperData | null, bt: PaperData | null, alt: PaperData | n
   const tr = p?.trend ?? bt?.trend;
   const head = `<header class="pd-head"><div><p class="eyebrow">Paper trading · 100 萬</p><h2>模型模擬帳戶</h2></div></header>
     <p class="pd-lead">完全照規則與「開盤前就存檔」的預測自動交易，用之後實際的開盤價、收盤價成交，扣手續費（不打折、每筆最低 20 元，保守）與證交稅；每檔金額不夠買一整張的部分當作買零股，零股成交價假設比開盤價差 0.5%（買貴、賣便宜；台灣 50 成分股實際約 0.2%，中小型股較大）。<b>這是判斷模型能不能賺錢的依據</b>，每週檢查時也依它來修正。</p>
-    <ul class="pd-rules"><li><b>趨勢 50%</b>：前一天加權指數收盤在 200 日均線之上 → 持有 00631L（2 倍槓桿），跌破 → 全部換現金，隔天開盤換。這是公開研究的經典規則（槓桿 ETF＋200 日均線），不是用我們的資料調出來的。<b>持有比例依波動調整</b>：比例＝長期一般波動 ÷ 近 20 日波動（最多 100%），市場很亂時少放一點，壓低最大回落。</li>
+    <ul class="pd-rules"><li><b>趨勢 50%</b>：加權指數收盤<b>連續 3 天高於 200 日均線 1% 以上</b> → 隔天開盤持有 00631L（2 倍槓桿），<b>連續 3 天低於均線 1% 以上</b> → 隔天開盤全部換現金（加緩衝與確認是為了少被來回洗：2020-11～2025-10 進出 19 → 7 次、年化 +27% → +30%，2025-11 以後也比較好）。這是公開研究的經典規則（槓桿 ETF＋200 日均線），不是用我們的資料調出來的。<b>持有比例依波動調整</b>：比例＝長期一般波動 ÷ 近 20 日波動（最多 100%），市場很亂時少放一點，壓低最大回落。</li>
       <li><b>現金</b>（趨勢不持有、營收選股持有現金時）以年息 1.5% 計（定存或貨幣基金）。</li>
       <li><b>營收選股 50%</b>：每月 12 日後第一個交易日開盤，換成下面「營收選股」的 20 檔（留在名單的不動）；大盤在 200 日均線之下就全部持有現金。</li></ul>
     <p class="muted pd-small">00631L 開盤當沖、區間進出場 2022～2026 回測都沒有贏大盤，不放錢（舊的逆勢個股排名已經拿掉）。</p>
