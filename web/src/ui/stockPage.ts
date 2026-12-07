@@ -5,6 +5,7 @@ import { buildSummary, peerRating, peerStars, peerStats, strategyScores, type St
 import type { MarketMetrics, StockMetrics } from '../domain/metrics';
 import { mockNews, newsLinks } from '../domain/news';
 import { industryPeMedians, stockView, type StockView } from '../domain/screens';
+import { analogBacktest, analogForecast, bandCalib, dailyVol, directionPath, typicalMove } from '../domain/stockForecast';
 import { MA_PERIODS, analyzeTechnicals, type Candle, type MaPeriod, type TechReport, type Tilt } from '../domain/technicals';
 import { COMMON, DEFAULT_HIDDEN, PATTERN_COLORS, PATTERN_GUIDE, PATTERN_NAMES, detectPatterns, type Bias, type Pattern } from '../domain/patterns';
 import { MIN_SAMPLES, REGIME_MA, REGIME_NAME, baselineFor, currentRegime, regimeView, type PatternStats, type Regime, type StatRow } from '../data/patternStats';
@@ -71,14 +72,55 @@ const MA_NAME: Record<MaPeriod, string> = { 20: '月線', 60: '季線', 120: '�
 
 /** K 線圖上要顯示哪些均線，記在這台裝置的瀏覽器。 */
 const LINES_KEY = 'lplc.kchart.lines';
-const lineVis: { ma: boolean; ema: boolean; pat: boolean } = (() => {
+const lineVis: { ma: boolean; ema: boolean; pat: boolean; fc: boolean } = (() => {
   try {
     const v = JSON.parse(localStorage.getItem(LINES_KEY) ?? '{}');
-    return { ma: v.ma !== false, ema: v.ema !== false, pat: v.pat !== false };
+    return { ma: v.ma !== false, ema: v.ema !== false, pat: v.pat !== false, fc: v.fc !== false };
   } catch {
-    return { ma: true, ema: true, pat: true };
+    return { ma: true, ema: true, pat: true, fc: true };
   }
 })();
+
+/** K 線預測：未來 FC_DAYS 個交易日（跟預測頁「個股預測」同一套方法）。 */
+const FC_DAYS = 20;
+type KForecast = { mid: number[]; lo: number[]; hi: number[]; hit: number | null; tests: number; upRate: number | null };
+const fcCache = new Map<string, KForecast | null>();
+/**
+ * 方向線＝自己的歷史裡最近 20 天走勢最像現在的 5 段，看它們之後平均是漲是跌來決定方向，
+ * 幅度用「也往這個方向走」的那幾段、終點＝這種波動下 20 天一般會走的幅度；
+ * 80% 區間＝近 60 日波動 × √天數，再用這檔自己的歷史分位數校準；都夾在每天漲跌停（±10%，槓桿 ETF ±20%）累積的範圍內。
+ * 命中率＝同樣方法、只用當時以前的資料，回測這檔過去約兩年 20 天後的方向。
+ */
+function kForecast(code: string, all: Candle[]): KForecast | null {
+  const key = `${code}|${all.length}|${all[all.length - 1]?.date}`;
+  if (fcCache.has(key)) return fcCache.get(key)!;
+  let out: KForecast | null = null;
+  if (all.length >= 160) {
+    const closes = all.map((c) => c.close);
+    const last = closes[closes.length - 1];
+    const sigma = dailyVol(closes);
+    const an = analogForecast(closes, closes.length - 1, 20, FC_DAYS);
+    const dp = an ? directionPath(an, 5, typicalMove(sigma, FC_DAYS)) : null;
+    const cal = bandCalib(closes, all.map((c) => c.date), FC_DAYS);
+    const bt = analogBacktest(closes, FC_DAYS);
+    const lim = /L$/.test(code) ? 0.2 : 0.1;
+    const cap = (v: number, t: number) => Math.min(last * (1 + lim) ** t, Math.max(last * (1 - lim) ** t, v));
+    if (dp && Number.isFinite(sigma) && sigma > 0) {
+      const p10 = cal?.p10 ?? -1.28;
+      const p90 = cal?.p90 ?? 1.28;
+      out = {
+        mid: dp.map((r, k) => cap(last * Math.exp(r), k + 1)),
+        lo: dp.map((_, k) => cap(last * Math.exp(p10 * sigma * Math.sqrt(k + 1)), k + 1)),
+        hi: dp.map((_, k) => cap(last * Math.exp(p90 * sigma * Math.sqrt(k + 1)), k + 1)),
+        hit: bt?.hit ?? null,
+        tests: bt?.n ?? 0,
+        upRate: bt?.upRate ?? null,
+      };
+    }
+  }
+  fcCache.set(key, out);
+  return out;
+}
 /** 每個型態／圖層要不要畫在圖上（使用者的選擇，記在這台裝置）；沒選過就用預設值。 */
 const PAT_VIS_KEY = 'lplc.kchart.patternVisibility';
 const patOverride: Record<string, boolean> = (() => {
@@ -382,13 +424,14 @@ function renderChartHead(el: HTMLElement, ctx: StockPageContext, tech: TechRepor
         <label class="kc-toggle"><input type="checkbox" data-line="ma" /><svg width="16" height="6" aria-hidden="true"><line x1="0" x2="16" y1="3" y2="3" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"></line></svg>MA</label>
         <label class="kc-toggle"><input type="checkbox" data-line="ema" /><svg width="16" height="6" aria-hidden="true"><line x1="0" x2="16" y1="3" y2="3" stroke="currentColor" stroke-width="1.8"></line></svg>EMA</label>
         <label class="kc-toggle" title="自動畫出型態、缺口、K 棒訊號與輔助線（每一項可在下方「型態辨識」個別開關）"><input type="checkbox" data-line="pat" /><svg width="16" height="8" aria-hidden="true"><polyline points="0,7 5,1 9,5 16,0" fill="none" stroke="currentColor" stroke-width="1.6"></polyline></svg>型態</label>
+        <label class="kc-toggle" title="未來 20 個交易日的方向預測線與 80% 區間（跟預測頁「個股預測」同一套方法，附這檔的歷史命中率）"><input type="checkbox" data-line="fc" /><svg width="16" height="8" aria-hidden="true"><line x1="0" x2="16" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2 2"></line></svg>預測</label>
         <label class="kc-sub">副圖<select data-sub aria-label="K 線下方的副圖">${(Object.keys(SUB_LABEL) as SubPane[])
           .map((k) => `<option value="${k}">${SUB_LABEL[k]}</option>`)
           .join('')}</select></label>
       </div>
       <ul class="ma-legend" aria-label="均線：虛線為 MA，實線為 EMA"></ul>`;
     for (const box of el.querySelectorAll<HTMLInputElement>('[data-line]')) {
-      const key = box.dataset.line as 'ma' | 'ema' | 'pat';
+      const key = box.dataset.line as 'ma' | 'ema' | 'pat' | 'fc';
       box.checked = lineVis[key];
       box.addEventListener('change', () => {
         lineVis[key] = box.checked;
@@ -680,7 +723,11 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
   const gap = 10;
   const priceBottom = h - pad.b - volH - gap;
 
-  const x = scaleBand<number>().domain(candles.map((_, i) => i)).range([pad.l, w - pad.r]).padding(0.28);
+  // 預測：只有看到最新一根時才畫，右邊多留 FC_DAYS 格
+  const fc = lineVis.fc && kView.right === 0 ? kForecast(code, all) : null;
+  const FC = fc ? FC_DAYS : 0;
+  kLayout.plotW = Math.max(1, ((w - pad.l - pad.r) * N) / (N + FC));
+  const x = scaleBand<number>().domain(Array.from({ length: N + FC }, (_, i) => i)).range([pad.l, w - pad.r]).padding(0.28);
   const ma = tech?.series;
   // 只把有顯示的均線算進縱軸範圍
   const maVals = ma
@@ -688,8 +735,9 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
         arr.slice(off, off + N).filter((v): v is number => v != null),
       )
     : [];
-  const lo = Math.min(...candles.map((c) => c.low), ...maVals);
-  const hi = Math.max(...candles.map((c) => c.high), ...maVals);
+  const fcVals = fc ? [...fc.lo, ...fc.hi, ...fc.mid] : [];
+  const lo = Math.min(...candles.map((c) => c.low), ...maVals, ...fcVals);
+  const hi = Math.max(...candles.map((c) => c.high), ...maVals, ...fcVals);
   const y = scaleLinear().domain([lo, hi]).nice(5).range([priceBottom, pad.t]);
   const vMax = Math.max(...candles.map((c) => c.volume), 1);
   const yv = scaleLinear().domain([0, vMax]).range([h - pad.b, h - pad.b - volH]);
@@ -756,6 +804,7 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
       .join('')}
     ${tech && !(lineVis.pat && patterns.length) ? levelLine(tech.resistance, '壓力') + levelLine(tech.support, '支撐') : ''}
     ${lineVis.pat ? patternLayer() : ''}
+    ${fc ? fcLayer(fc) : ''}
     <text class="axis strong" x="${w - pad.r + 6}" y="${y(last.close) + 4}">${price(last.close)}</text>
     ${subPane === 'vol' ? '' : subLayer()}
     <text class="axis" x="${pad.l}" y="${h - pad.b - volH - 2}">${esc(subTitle())}</text>
@@ -763,6 +812,30 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
     <line class="cross" y1="${pad.t}" y2="${h - pad.b}" visibility="hidden"></line>
     <rect class="hit" x="${pad.l}" y="0" width="${w - pad.l - pad.r}" height="${h}" fill="transparent"></rect>
   </svg><div class="k-tip glass" hidden></div>`;
+
+  /** K 線預測：80% 區間（淡色帶）＋方向預測線（虛線），從最新收盤接出去。 */
+  function fcLayer(f: KForecast): string {
+    const x0 = cx(N - 1);
+    const y0 = y(last.close);
+    const xs = f.mid.map((_, k) => cx(N + k));
+    const band = `M${x0},${y0}${xs.map((xx, k) => `L${xx.toFixed(1)},${y(f.hi[k]).toFixed(1)}`).join('')}${xs
+      .map((xx, k) => [xx, k] as const)
+      .reverse()
+      .map(([xx, k]) => `L${xx.toFixed(1)},${y(f.lo[k]).toFixed(1)}`)
+      .join('')}Z`;
+    const mid = `M${x0},${y0}${xs.map((xx, k) => `L${xx.toFixed(1)},${y(f.mid[k]).toFixed(1)}`).join('')}`;
+    const end = f.mid[f.mid.length - 1];
+    const chg = (end / last.close - 1) * 100;
+    const col = chg >= 0 ? up : down;
+    const xe = xs[xs.length - 1];
+    const hitTxt = f.hit != null ? `過去命中 ${Math.round(f.hit * 100)}%${f.upRate != null ? `（一直猜漲 ${Math.round(f.upRate * 100)}%）` : ''}` : '';
+    return `<g class="k-fc"><path d="${band}" fill="${col}" opacity="0.10"></path>
+      <path d="${mid}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="5 3"></path>
+      <line x1="${x0}" x2="${x0}" y1="${pad.t}" y2="${priceBottom}" stroke="currentColor" opacity="0.18" stroke-dasharray="2 3"></line>
+      <text class="axis" x="${x0 + 4}" y="${pad.t + 10}">預測 ${FC_DAYS} 日</text>
+      <text class="axis" x="${xe}" y="${y(end) + (chg >= 0 ? -6 : 14)}" text-anchor="end" fill="${col}">${price(end)}（${chg >= 0 ? '+' : ''}${num(chg, 1)}%）</text>
+      ${w >= 520 && hitTxt ? `<text class="axis" x="${x0 + 4}" y="${pad.t + 24}" opacity="0.8">${esc(hitTxt)}</text>` : ''}</g>`;
+  }
 
   /** 型態疊圖：只畫在價格區，超出範圍的部分裁掉。 */
   function patternLayer(): string {
