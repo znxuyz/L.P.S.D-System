@@ -58,7 +58,10 @@ const bfPut = (asOf: string, part: object) => {
 const SAMPLE = ['2330', '2317', '2454', '2412', '2882'];
 const sampleLast = SAMPLE.map((c) => read<Row[]>(join(dir, 'candles', `${c}.json`), []).at(-1)?.[0]).filter((d): d is string => !!d).sort();
 const cutoff = sampleLast.length >= 3 ? sampleLast[sampleLast.length - 3] : '9999-12-31';
-const taiex = read<Array<[string, number, number, number, number]>>(join(dir, 'index', 'TAIEX.json'), []).filter((r) => r[0] <= cutoff);
+// 模型只用 PREDICT_FROM（預設 2020-01-01）以後的資料：2010～2019 回補是給閉眼測試用的，放進來會讓每次部署、
+// 開盤前存檔慢好幾倍（12/7 開盤前存檔超過 30 分鐘被砍、沒存到），而且模型本來就是用 2020 年以後設計的
+const PREDICT_FROM = process.env.PREDICT_FROM ?? '2020-01-01';
+const taiex = read<Array<[string, number, number, number, number]>>(join(dir, 'index', 'TAIEX.json'), []).filter((r) => r[0] <= cutoff && r[0] >= PREDICT_FROM);
 const cal = taiex.map((r) => r[0]);
 const T = cal.length;
 const calIdx = new Map(cal.map((d, i) => [d, i]));

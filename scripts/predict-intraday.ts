@@ -75,7 +75,7 @@ const SUF = TF === 5 ? '' : `-${TF}m`;
 /** 訓練時每隔幾根取一個時間點（約每 5 分鐘一個）。 */
 const KS = nb(5);
 /** 1 分、3 分 K 只用這一天以後的資料訓練（全部 2020 年起要跑很久；2023 年起約 950 天已經夠）。 */
-const FROM = process.env.INTRA_FROM ?? (TF === 5 ? '0000' : '2023-01-01');
+const FROM = process.env.INTRA_FROM ?? (TF === 5 ? '2020-01-01' : '2023-01-01');
 const read = <T>(p: string, fb: T): T => {
   try {
     return JSON.parse(readFileSync(p, 'utf8')) as T;
