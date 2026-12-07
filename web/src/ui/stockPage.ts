@@ -93,7 +93,8 @@ let revLoading = false;
  * 主線用「最準的畫法」：研究（成交額前 80 檔、2013 年起逐段往前滾、每 10 天一次，2.7 萬個樣本）
  * 20 天後的方向：相似走勢 50.1%、這檔過去平均趨勢 51.0%、一直猜漲 53.9%；誤差：相似走勢 13.1%、平線 11.1%。
  * 技術指標（均線乖離、多空排列、RSI、MACD、量比、52 週高低，200 檔）合起來也只有 50.0%，輸一直猜漲。
- * 所以主線＝這檔「營收選股分數」那一組歷史上之後一個月的平均報酬（逐段往前滾、2021 年起），沒有分數就用全部股票平均；
+ * 所以主線＝這檔「營收選股分數」那一組歷史上之後一個月的平均報酬（逐段往前滾、2021 年起），沒有分數就用全部股票平均，
+ * 再疊上相似走勢平均形狀的 25%（不畫成無意義的水平線；開發期誤差 7.13% → 7.21%、保留期 11.89% → 11.98%）；
  * 相似走勢只畫成淡色參考線並標它的命中率。區間＝近 60 日波動 × √天數，用歷史分位數校準。都夾在每天漲跌停累積的範圍內。
  */
 function kForecast(code: string, all: Candle[]): KForecast | null {
@@ -122,8 +123,10 @@ function kForecast(code: string, all: Candle[]): KForecast | null {
       const an = analogForecast(closes, closes.length - 1, 20, FC_DAYS);
       const dp = an ? directionPath(an, 5, typicalMove(sigma, FC_DAYS)) : null;
       const bt = analogBacktest(closes, FC_DAYS);
+      // 主線不畫成水平線：疊上相似走勢平均形狀的 25%（研究：誤差只多約 0.1 個百分點；100% 會多 1～1.5 個百分點）
+      const SHAPE = 0.25;
       out = {
-        mid: f.path.map((p, k) => cap(p.mid, k + 1)),
+        mid: f.path.map((p, k) => cap(p.mid * Math.exp(SHAPE * (an?.avg[k] ?? 0)), k + 1)),
         lo: f.path.map((p, k) => cap(p.lo, k + 1)),
         hi: f.path.map((p, k) => cap(p.hi, k + 1)),
         analog: dp ? dp.map((r, k) => cap(last * Math.exp(r), k + 1)) : null,
@@ -1045,6 +1048,26 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
     .select('rect.hit')
     .on('mousemove', (e: MouseEvent) => {
       const [mx] = pointer(e);
+      // 滑到預測區：顯示第幾個交易日後的預測價、80% 區間
+      if (fc && mx > cx(N - 1) + x.step() / 2) {
+        const k = Math.max(0, Math.min(FC_DAYS - 1, Math.round((mx - cx(N)) / x.step())));
+        el.dataset.hover = '1';
+        svg.select('line.cross').attr('x1', cx(N + k)).attr('x2', cx(N + k)).attr('visibility', 'visible');
+        const m = fc.mid[k];
+        const chg = (m / last.close - 1) * 100;
+        const d = new Date(`${last.date}T00:00:00Z`);
+        for (let t = 0; t <= k; ) {
+          d.setUTCDate(d.getUTCDate() + 1);
+          if (d.getUTCDay() % 6 !== 0) t++;
+        }
+        tip.hidden = false;
+        tip.innerHTML = `<b>預測・${k + 1} 個交易日後</b><small class="muted">（約 ${d.toISOString().slice(0, 10)}）</small>
+          <dl><dt>預測</dt><dd class="${dirCls(chg)}">${price(m)}（${pct(chg)}）</dd><dt>80% 區間</dt><dd>${price(fc.lo[k])}～${price(fc.hi[k])}</dd>
+          ${fc.analog ? `<dt>相似走勢</dt><dd>${price(fc.analog[k])}</dd>` : ''}</dl>`;
+        const left = cx(N + k) + 14 + tip.offsetWidth > w - pad.r ? cx(N + k) - 14 - tip.offsetWidth : cx(N + k) + 14;
+        tip.style.transform = `translate(${Math.max(4, left)}px, ${pad.t + 6}px)`;
+        return;
+      }
       const i = find(centers, mx);
       const c = candles[i];
       if (!c) return;
