@@ -5,7 +5,8 @@ import { buildSummary, peerRating, peerStars, peerStats, strategyScores, type St
 import type { MarketMetrics, StockMetrics } from '../domain/metrics';
 import { mockNews, newsLinks } from '../domain/news';
 import { industryPeMedians, stockView, type StockView } from '../domain/screens';
-import { analogBacktest, analogForecast, bandCalib, dailyVol, directionPath, typicalMove } from '../domain/stockForecast';
+import { analogBacktest, analogForecast, dailyForecast, directionPath, typicalMove } from '../domain/stockForecast';
+import { loadPredict, type RevStocks } from '../data/predict';
 import { MA_PERIODS, analyzeTechnicals, type Candle, type MaPeriod, type TechReport, type Tilt } from '../domain/technicals';
 import { COMMON, DEFAULT_HIDDEN, PATTERN_COLORS, PATTERN_GUIDE, PATTERN_NAMES, detectPatterns, type Bias, type Pattern } from '../domain/patterns';
 import { MIN_SAMPLES, REGIME_MA, REGIME_NAME, baselineFor, currentRegime, regimeView, type PatternStats, type Regime, type StatRow } from '../data/patternStats';
@@ -81,44 +82,59 @@ const lineVis: { ma: boolean; ema: boolean; pat: boolean; fc: boolean } = (() =>
   }
 })();
 
-/** K 線預測：未來 FC_DAYS 個交易日（跟預測頁「個股預測」同一套方法）。 */
+/** K 線預測：未來 FC_DAYS 個交易日。 */
 const FC_DAYS = 20;
-type KForecast = { mid: number[]; lo: number[]; hi: number[]; hit: number | null; tests: number; upRate: number | null };
+type KForecast = { mid: number[]; lo: number[]; hi: number[]; analog: number[] | null; hit: number | null; upRate: number | null; decile: number | null; avg: number };
 const fcCache = new Map<string, KForecast | null>();
+/** 營收選股的分數與各組歷史報酬（predict.json）；載入完成後重畫 K 線。 */
+let revInfo: RevStocks | null | undefined;
+let revLoading = false;
 /**
- * 方向線＝自己的歷史裡最近 20 天走勢最像現在的 5 段，看它們之後平均是漲是跌來決定方向，
- * 幅度用「也往這個方向走」的那幾段、終點＝這種波動下 20 天一般會走的幅度；
- * 80% 區間＝近 60 日波動 × √天數，再用這檔自己的歷史分位數校準；都夾在每天漲跌停（±10%，槓桿 ETF ±20%）累積的範圍內。
- * 命中率＝同樣方法、只用當時以前的資料，回測這檔過去約兩年 20 天後的方向。
+ * 主線用「最準的畫法」：研究（成交額前 80 檔、2013 年起逐段往前滾、每 10 天一次，2.7 萬個樣本）
+ * 20 天後的方向：相似走勢 50.1%、這檔過去平均趨勢 51.0%、一直猜漲 53.9%；誤差：相似走勢 13.1%、平線 11.1%。
+ * 技術指標（均線乖離、多空排列、RSI、MACD、量比、52 週高低，200 檔）合起來也只有 50.0%，輸一直猜漲。
+ * 所以主線＝這檔「營收選股分數」那一組歷史上之後一個月的平均報酬（逐段往前滾、2021 年起），沒有分數就用全部股票平均；
+ * 相似走勢只畫成淡色參考線並標它的命中率。區間＝近 60 日波動 × √天數，用歷史分位數校準。都夾在每天漲跌停累積的範圍內。
  */
 function kForecast(code: string, all: Candle[]): KForecast | null {
-  const key = `${code}|${all.length}|${all[all.length - 1]?.date}`;
+  if (revInfo === undefined && !revLoading) {
+    revLoading = true;
+    void loadPredict().then((d) => {
+      revInfo = d?.revStocks ?? null;
+      fcCache.clear();
+      redrawChart?.();
+    });
+  }
+  const key = `${code}|${all.length}|${all[all.length - 1]?.date}|${revInfo ? 1 : 0}`;
   if (fcCache.has(key)) return fcCache.get(key)!;
   let out: KForecast | null = null;
+  // 還沒載入或抓不到營收選股資料：中線不動、區間用常態分布 ±1.28 個標準差
+  const calib = revInfo?.calib ?? { deciles: [], zq: { p10: -1.28, p50: 0, p90: 1.28 }, coverage: [], horizon: 21 };
   if (all.length >= 160) {
     const closes = all.map((c) => c.close);
     const last = closes[closes.length - 1];
-    const sigma = dailyVol(closes);
-    const an = analogForecast(closes, closes.length - 1, 20, FC_DAYS);
-    const dp = an ? directionPath(an, 5, typicalMove(sigma, FC_DAYS)) : null;
-    const cal = bandCalib(closes, all.map((c) => c.date), FC_DAYS);
-    const bt = analogBacktest(closes, FC_DAYS);
     const lim = /L$/.test(code) ? 0.2 : 0.1;
     const cap = (v: number, t: number) => Math.min(last * (1 + lim) ** t, Math.max(last * (1 - lim) ** t, v));
-    if (dp && Number.isFinite(sigma) && sigma > 0) {
-      const p10 = cal?.p10 ?? -1.28;
-      const p90 = cal?.p90 ?? 1.28;
+    const score = revInfo?.all?.[code] ?? null;
+    const f = dailyForecast(closes, score, calib, FC_DAYS);
+    if (f.path.length) {
+      const sigma = f.sigma;
+      const an = analogForecast(closes, closes.length - 1, 20, FC_DAYS);
+      const dp = an ? directionPath(an, 5, typicalMove(sigma, FC_DAYS)) : null;
+      const bt = analogBacktest(closes, FC_DAYS);
       out = {
-        mid: dp.map((r, k) => cap(last * Math.exp(r), k + 1)),
-        lo: dp.map((_, k) => cap(last * Math.exp(p10 * sigma * Math.sqrt(k + 1)), k + 1)),
-        hi: dp.map((_, k) => cap(last * Math.exp(p90 * sigma * Math.sqrt(k + 1)), k + 1)),
+        mid: f.path.map((p, k) => cap(p.mid, k + 1)),
+        lo: f.path.map((p, k) => cap(p.lo, k + 1)),
+        hi: f.path.map((p, k) => cap(p.hi, k + 1)),
+        analog: dp ? dp.map((r, k) => cap(last * Math.exp(r), k + 1)) : null,
         hit: bt?.hit ?? null,
-        tests: bt?.n ?? 0,
         upRate: bt?.upRate ?? null,
+        decile: f.decile,
+        avg: f.avg,
       };
     }
   }
-  fcCache.set(key, out);
+  if (revInfo !== undefined) fcCache.set(key, out);
   return out;
 }
 /** 每個型態／圖層要不要畫在圖上（使用者的選擇，記在這台裝置）；沒選過就用預設值。 */
@@ -424,7 +440,7 @@ function renderChartHead(el: HTMLElement, ctx: StockPageContext, tech: TechRepor
         <label class="kc-toggle"><input type="checkbox" data-line="ma" /><svg width="16" height="6" aria-hidden="true"><line x1="0" x2="16" y1="3" y2="3" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"></line></svg>MA</label>
         <label class="kc-toggle"><input type="checkbox" data-line="ema" /><svg width="16" height="6" aria-hidden="true"><line x1="0" x2="16" y1="3" y2="3" stroke="currentColor" stroke-width="1.8"></line></svg>EMA</label>
         <label class="kc-toggle" title="自動畫出型態、缺口、K 棒訊號與輔助線（每一項可在下方「型態辨識」個別開關）"><input type="checkbox" data-line="pat" /><svg width="16" height="8" aria-hidden="true"><polyline points="0,7 5,1 9,5 16,0" fill="none" stroke="currentColor" stroke-width="1.6"></polyline></svg>型態</label>
-        <label class="kc-toggle" title="未來 20 個交易日的方向預測線與 80% 區間（跟預測頁「個股預測」同一套方法，附這檔的歷史命中率）"><input type="checkbox" data-line="fc" /><svg width="16" height="8" aria-hidden="true"><line x1="0" x2="16" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2 2"></line></svg>預測</label>
+        <label class="kc-toggle" title="未來 20 個交易日：主線＝營收選股分數那一組的歷史平均報酬，80% 區間用歷史校準；淡線是相似走勢（附這檔的命中率）"><input type="checkbox" data-line="fc" /><svg width="16" height="8" aria-hidden="true"><line x1="0" x2="16" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2 2"></line></svg>預測</label>
         <label class="kc-sub">副圖<select data-sub aria-label="K 線下方的副圖">${(Object.keys(SUB_LABEL) as SubPane[])
           .map((k) => `<option value="${k}">${SUB_LABEL[k]}</option>`)
           .join('')}</select></label>
@@ -735,7 +751,7 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
         arr.slice(off, off + N).filter((v): v is number => v != null),
       )
     : [];
-  const fcVals = fc ? [...fc.lo, ...fc.hi, ...fc.mid] : [];
+  const fcVals = fc ? [...fc.lo, ...fc.hi, ...fc.mid, ...(fc.analog ?? [])] : [];
   const lo = Math.min(...candles.map((c) => c.low), ...maVals, ...fcVals);
   const hi = Math.max(...candles.map((c) => c.high), ...maVals, ...fcVals);
   const y = scaleLinear().domain([lo, hi]).nice(5).range([priceBottom, pad.t]);
@@ -823,18 +839,20 @@ function renderKChart(el: HTMLElement, code: string, all: Candle[], tech: TechRe
       .reverse()
       .map(([xx, k]) => `L${xx.toFixed(1)},${y(f.lo[k]).toFixed(1)}`)
       .join('')}Z`;
-    const mid = `M${x0},${y0}${xs.map((xx, k) => `L${xx.toFixed(1)},${y(f.mid[k]).toFixed(1)}`).join('')}`;
+    const path = (arr: number[]) => `M${x0},${y0}${xs.map((xx, k) => `L${xx.toFixed(1)},${y(arr[k]).toFixed(1)}`).join('')}`;
     const end = f.mid[f.mid.length - 1];
     const chg = (end / last.close - 1) * 100;
     const col = chg >= 0 ? up : down;
     const xe = xs[xs.length - 1];
-    const hitTxt = f.hit != null ? `過去命中 ${Math.round(f.hit * 100)}%${f.upRate != null ? `（一直猜漲 ${Math.round(f.upRate * 100)}%）` : ''}` : '';
+    const grp = f.decile == null ? '全部股票平均' : `營收分數第 ${f.decile + 1}／10 組平均`;
+    const anTxt = f.analog && f.hit != null ? `淡線＝相似走勢，命中 ${Math.round(f.hit * 100)}%${f.upRate != null ? `（猜漲 ${Math.round(f.upRate * 100)}%）` : ''}` : '';
     return `<g class="k-fc"><path d="${band}" fill="${col}" opacity="0.10"></path>
-      <path d="${mid}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="5 3"></path>
+      ${f.analog ? `<path d="${path(f.analog)}" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.45"></path>` : ''}
+      <path d="${path(f.mid)}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="6 3"></path>
       <line x1="${x0}" x2="${x0}" y1="${pad.t}" y2="${priceBottom}" stroke="currentColor" opacity="0.18" stroke-dasharray="2 3"></line>
       <text class="axis" x="${x0 + 4}" y="${pad.t + 10}">預測 ${FC_DAYS} 日</text>
       <text class="axis" x="${xe}" y="${y(end) + (chg >= 0 ? -6 : 14)}" text-anchor="end" fill="${col}">${price(end)}（${chg >= 0 ? '+' : ''}${num(chg, 1)}%）</text>
-      ${w >= 520 && hitTxt ? `<text class="axis" x="${x0 + 4}" y="${pad.t + 24}" opacity="0.8">${esc(hitTxt)}</text>` : ''}</g>`;
+      ${w >= 520 ? `<text class="axis" x="${x0 + 4}" y="${pad.t + 24}" opacity="0.8">${esc(`主線：${grp}`)}</text>${anTxt ? `<text class="axis" x="${x0 + 4}" y="${pad.t + 38}" opacity="0.7">${esc(anTxt)}</text>` : ''}` : ''}</g>`;
   }
 
   /** 型態疊圖：只畫在價格區，超出範圍的部分裁掉。 */
