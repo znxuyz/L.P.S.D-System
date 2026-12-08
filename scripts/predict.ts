@@ -840,6 +840,12 @@ if (dt) {
     }
     fit = fitDT(rows, ys);
   }
+  const tStat = (() => {
+    const xs = taken.map((t) => t[5]);
+    const m = mean(xs);
+    const sd = Math.sqrt(xs.reduce((a, v) => a + (v - m) ** 2, 0) / Math.max(1, xs.length - 1));
+    return xs.length > 1 && sd > 0 ? m / (sd / Math.sqrt(xs.length)) : 0;
+  })();
   const zNext = fit.st.apply(xNext);
   const a = fit.b[0] + zNext.slice(1).reduce((s, v, j) => s + fit!.b[j + 2] * v, 0);
   dayTradeOut = {
@@ -848,8 +854,9 @@ if (dt) {
     lastDate: cal[T - 1],
     lastClose: r4(dt.close[T - 1]),
     cost: r4(DCOST),
-    // 有沒有預測能力：扣成本後累計賺錢、而且交易筆數夠多
-    verdict: eq > 1 && taken.length >= 30 ? 'signal' : 'none',
+    // 有沒有預測能力：出手至少 30 次，而且每次淨損益平均在統計上明顯大於 0（t 值 > 2，跟盤中進出場點同一個標準）。
+    // 以前只看「累計 > 0」：371 次累計 +5.6%（t≈0.1）也算有訊號，跟丟銅板沒兩樣。
+    verdict: taken.length >= 30 && tStat > 2 ? 'signal' : 'none',
     // 預測（開盤到收盤的報酬）＝ a ＋ b ×（跳空－平均）÷ 標準差（截斷在 ±4）
     rule: { a: r4(a), b: r4(fit.b[1]), gapMean: r4(fit.st.mean[0]), gapSd: r4(fit.st.sd[0]) },
     drivers: DT.map((d, j) => ({ id: d.id, name: d.name, value: j === 0 ? null : r4(xNext[j]), contrib: j === 0 ? null : r4(fit!.b[j + 1] * zNext[j]), w: r4(fit!.b[j + 1]) })),
@@ -859,6 +866,7 @@ if (dt) {
       trades: taken.length,
       winRate: r4(wins / (taken.length || 1)),
       avgNet: r4(mean(taken.map((t) => t[5]))),
+      tStat: r4(tStat),
       total: r4(eq - 1),
       maxDD: r4(maxDrawdown(eqCurve.map((c) => c[1]))),
       alwaysLong: r4(eqLong - 1),
@@ -869,7 +877,7 @@ if (dt) {
     },
   };
   const b = (dayTradeOut as { backtest: { trades: number; winRate: number; total: number; alwaysLong: number } }).backtest;
-  console.log(`00631L 當沖（自己選用：${(fit as { use?: string[] }).use?.join('、') || '基本資料'}）：${b.trades} 筆、勝率 ${b.winRate}、累計 ${b.total}（一直做多 ${b.alwaysLong}）`);
+  console.log(`00631L 當沖（自己選用：${(fit as { use?: string[] }).use?.join('、') || '基本資料'}）：${b.trades} 筆、勝率 ${b.winRate}、累計 ${b.total}、t 值 ${(b as { tStat?: number }).tStat}（一直做多 ${b.alwaysLong}）`);
 }
 
 // ================================================================ 4. 營收選股（第一手資料，正式選股模型）

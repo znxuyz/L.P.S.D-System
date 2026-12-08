@@ -128,6 +128,7 @@ export interface PredictData {
       trades: number;
       winRate: number;
       avgNet: number;
+      tStat?: number;
       total: number;
       maxDD: number;
       alwaysLong: number;
