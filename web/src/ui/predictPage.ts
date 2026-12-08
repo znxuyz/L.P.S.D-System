@@ -81,7 +81,7 @@ function fwDayTrade(f: PredictData['forward']): string {
   if (!x) return '';
   const act = (a: number) => (a > 0 ? '<span class="up">做多</span>' : a < 0 ? '<span class="down">做空</span>' : '<span class="muted">觀望</span>');
   const rows = x.rows.map((r) => `<tr><td class="num">${esc(r.date)}</td><td class="num ${cls(r.gap)}">${pctTxt(r.gap, 2)}</td><td>${act(r.action)}</td><td class="num ${cls(r.actual)}">${pctTxt(r.actual, 2)}</td><td class="num ${cls(r.pnl)}">${r.action ? pctTxt(r.pnl, 2) : '—'}</td></tr>`).join('');
-  return fwBlock(`${x.n} 天、出手 ${x.trades} 次，累計（扣成本）<b class="${cls(x.total)}">${pctTxt(x.total, 2)}</b>`, x.n, `<div class="pd-table-wrap"><table class="pd-table"><thead><tr><th>交易日</th><th class="num">跳空</th><th>動作</th><th class="num">開→收</th><th class="num">損益</th></tr></thead><tbody>${rows}</tbody></table></div>`, '從今天開始存檔；下一個交易日收盤後出現第一筆。');
+  return fwBlock(`${x.n} 天、模型訊號 ${x.trades} 次，紙上累計（扣成本）<b class="${cls(x.total)}">${pctTxt(x.total, 2)}</b><br><small class="muted">只是記錄訊號準不準，沒有放錢；次數太少，好壞多半是運氣。上面沒通過檢驗時不建議跟著做。</small>`, x.n, `<div class="pd-table-wrap"><table class="pd-table"><thead><tr><th>交易日</th><th class="num">跳空</th><th>模型訊號</th><th class="num">開→收</th><th class="num">損益</th></tr></thead><tbody>${rows}</tbody></table></div>`, '從今天開始存檔；下一個交易日收盤後出現第一筆。');
 }
 
 
@@ -158,7 +158,7 @@ function tradesHtml(p: PaperData, book: Record<string, string>): string {
  * 最上方的「今天怎麼做」：只講結論——下一個交易日開盤要買什麼、賣什麼、持有多少，什麼條件出現就賣（或買）。
  * 全部來自模擬帳戶的規則（逐段往前滾驗證過、每天事前存檔對答案），不是另外的建議。
  */
-function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | undefined): string {
+function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | undefined, dtv?: Verdict): string {
   const tr = p?.trend ?? bt?.trend;
   if (!p || !tr) return '';
   const h = p.holdings;
@@ -212,6 +212,7 @@ function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | 
     <header class="pd-head"><div><p class="eyebrow">今天怎麼做・依 ${esc(tr.asOf)} 收盤</p><h2>下一個交易日開盤</h2></div></header>
     <div class="pd-act-row"><span class="pd-act-tag">00631L<small>資金一半</small></span><div><p class="pd-act-main ${lCls}">${lAct}${amt ? ` <small class="muted">${amt}</small>` : ''}</p><p class="pd-act-when">${lWhen}</p></div></div>
     ${rev ? `<div class="pd-act-row"><span class="pd-act-tag">營收選股<small>資金一半</small></span><div><p class="pd-act-main">${rAct}</p><p class="pd-act-when">${rWhen}</p></div></div>` : ''}
+    <div class="pd-act-row"><span class="pd-act-tag">當沖<small>不放錢</small></span><div><p class="pd-act-main muted">${dtv === 'signal' ? '開盤後看下方「當沖」區塊：輸入開盤價與資金，會直接算出買／賣幾張、收盤前平倉' : '不做當沖'}</p><p class="pd-act-when">${dtv === 'signal' ? '當沖模型回測統計上贏過成本，但風險高，請小量。' : '開盤跳空當沖、盤中進出場點兩套模型回測都<b>沒有穩定贏過交易成本</b>（t 值要大於 2），所以下方的做多／做空只是紀錄，不是下單建議。哪天通過檢驗，這裡會直接寫出買賣幾張、什麼價格。'}</p></div></div>
     <p class="muted pd-small">${btTxt}${liveTxt}。照模擬帳戶的規則（下方「模擬帳戶」有完整說明與每一筆交易）；盤中預測、當沖只是參考，不放錢。<b>要誠實說</b>：趨勢部位在從沒用過的 2010～2019 閉眼測試<b>沒有通過</b>（年化 +1.0%，同期加權指數 +4.1%；盤整行情會反覆進出），2020 年後的好成績主要來自大趨勢行情。不構成投資建議。</p>
   </section>`;
 }
@@ -518,6 +519,7 @@ function dayTradeHtml(d: NonNullable<PredictData['dayTrade']>, f?: PredictData['
       昨收 <b class="num">${num(d.lastClose, 2)}</b>（${md(d.lastDate)}）。</p>
     <form class="pd-day-form" id="pd-day-form" autocomplete="off">
       <label>今天開盤價<input type="number" step="0.01" min="0" inputmode="decimal" id="pd-open" value="${d.lastClose}" /></label>
+      <label>當沖資金<input type="number" step="10000" min="0" inputmode="numeric" id="pd-budget" value="100000" /></label>
       <output id="pd-day-out" class="pd-day-out"></output>
     </form>
     <p class="pd-bands">依目前的模型：開盤價 ${bands.long ? `<b class="up">${esc(bands.long === 'any' ? '任何價格' : bands.long)}</b> 做多` : '<span class="muted">不會出現做多訊號</span>'}；
@@ -541,8 +543,8 @@ function dayTradeHtml(d: NonNullable<PredictData['dayTrade']>, f?: PredictData['
     </details>
     <p class="pd-note ${d.verdict === 'none' ? 'is-warn' : ''}">${
       d.verdict === 'none'
-        ? '回測扣掉成本後<b>是虧錢的</b>：日內漲跌大多是雜訊，現有資料（台股收盤後的資料＋開盤跳空）不足以穩定勝過交易成本。<b>不建議照這個訊號當沖</b>；影響台股開盤後走勢最大的美股、台積電 ADR 夜盤資料目前還沒有收集。'
-        : '回測扣掉成本後有賺，但當沖風險高、滑價與手續費差異都會吃掉優勢，請小量驗證。'
+        ? `<b>沒通過檢驗，不建議照這個訊號當沖。</b>回測 ${num(b.trades)} 次、勝率 ${pctTxt(b.winRate, 1, false)}、扣成本累計 ${pctTxt(b.total, 1)}，每次平均 ${pctTxt(b.avgNet, 2)}${b.tStat != null ? `（t 值 ${num(b.tStat, 1)}，要大於 2 才算贏過運氣）` : ''}——跟丟銅板差不多。已經加了美股、台積電 ADR、夜盤也一樣；日內漲跌大多是雜訊。`
+        : `回測 ${num(b.trades)} 次、扣成本每次平均 ${pctTxt(b.avgNet, 2)}（t 值 ${num(b.tStat ?? 0, 1)}），統計上贏過成本；但當沖風險高、滑價會吃掉優勢，請小量驗證。`
     }</p>
     ${fwDayTrade(f)}
   </section>`;
@@ -722,7 +724,7 @@ function draw(root: HTMLElement, onStock: (code: string) => void): void {
     ...(d.dayTrade ? [['#pd-day', '當沖・觀察'] as [string, string]] : []),
   ];
   const summary = `<nav class="pd-jump glass" aria-label="跳到預測頁的區塊">${jumps.map(([h, t]) => `<a href="${h}" class="pd-sum">${t}</a>`).join('')}</nav>`;
-  root.innerHTML = `<div class="pd-main">${actionHtml(paper, paperBt, d.revStocks)}${heatHtml(heat)}${head}${summary}
+  root.innerHTML = `<div class="pd-main">${actionHtml(paper, paperBt, d.revStocks, d.dayTrade?.verdict)}${heatHtml(heat)}${head}${summary}
     ${paperHtml(paper, paperBt, paperAlt)}
     ${d.revStocks ? revStocksHtml(d.revStocks) : ''}
     ${stockForecastShell()}
@@ -751,7 +753,12 @@ function draw(root: HTMLElement, onStock: (code: string) => void): void {
   const dt = d.dayTrade;
   const input = root.querySelector<HTMLInputElement>('#pd-open');
   const out = root.querySelector<HTMLOutputElement>('#pd-day-out');
+  const budgetIn = root.querySelector<HTMLInputElement>('#pd-budget');
   if (dt && input && out) {
+    try {
+      const b = localStorage.getItem('pd-dt-budget');
+      if (b && budgetIn) budgetIn.value = b;
+    } catch {}
     const update = () => {
       const open = Number(input.value);
       if (!(open > 0)) {
@@ -760,9 +767,28 @@ function draw(root: HTMLElement, onStock: (code: string) => void): void {
       }
       const r = dayTradeCall(dt, open);
       const label = r.action > 0 ? '<b class="up">做多</b>' : r.action < 0 ? '<b class="down">做空</b>' : '<b class="muted">觀望</b>';
-      out.innerHTML = `跳空 <span class="num ${cls(r.gap)}">${pctTxt(r.gap, 2)}</span> → 預測開盤到收盤 <span class="num ${cls(r.pred)}">${pctTxt(r.pred, 2)}</span>：${label}`;
+      let order = '';
+      const budget = Number(budgetIn?.value) || 0;
+      if (r.action && dt.verdict === 'signal' && budget > 0) {
+        // 00631L 一跳 0.01（50 元以下）；股數＝資金 ÷ 開盤價（整張＋零股）
+        const shares = Math.floor(budget / (open * (1 + 0.001425)));
+        const lots = Math.floor(shares / 1000);
+        const odd = shares - lots * 1000;
+        const sz = `${lots ? `${num(lots)} 張` : ''}${lots && odd ? '＋' : ''}${odd ? `${num(odd)} 股零股` : ''}`;
+        const amt = num(Math.round(shares * open), 0);
+        order = r.action > 0
+          ? `<br><b class="up">開盤買進 ${sz}</b>（約 ${amt} 元，價格 ${open.toFixed(2)} 附近）→ <b>13:25 前全部賣出</b>（收盤前平倉，不留倉）`
+          : `<br><b class="down">開盤先賣 ${sz}</b>（約 ${amt} 元，價格 ${open.toFixed(2)} 附近；要有現股當沖先賣後買資格）→ <b>13:25 前全部買回</b>`;
+      } else if (r.action && dt.verdict !== 'signal') order = '<br><span class="muted">這個模型沒通過檢驗（見下方），訊號只是紀錄，<b>不下單</b>。</span>';
+      out.innerHTML = `跳空 <span class="num ${cls(r.gap)}">${pctTxt(r.gap, 2)}</span> → 預測開盤到收盤 <span class="num ${cls(r.pred)}">${pctTxt(r.pred, 2)}</span>：${label}${order}`;
     };
     input.addEventListener('input', update);
+    budgetIn?.addEventListener('input', () => {
+      try {
+        localStorage.setItem('pd-dt-budget', budgetIn.value);
+      } catch {}
+      update();
+    });
     root.querySelector('#pd-day-form')?.addEventListener('submit', (e) => e.preventDefault());
     update();
   }
