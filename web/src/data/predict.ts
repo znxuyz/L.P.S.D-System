@@ -218,11 +218,15 @@ export interface PaperData {
   ret: number;
   books: { trend: number; stocks: number; dayTrade: number };
   benchmark: number;
+  /** 同期間 100 萬買 0050 抱著、配息再投入 */
+  bench0050?: number | null;
   maxDD?: number | null;
-  /** [月份, 帳戶, 大盤] */
-  monthly?: Array<[string, number | null, number | null]>;
-  /** [日期, 總值, 個股, 開盤當沖, 趨勢, 同額買大盤] */
-  curve: Array<[string, number, number, number, number, number]>;
+  maxDDIndex?: number | null;
+  maxDD0050?: number | null;
+  /** [月份, 帳戶, 大盤, 0050 含息] */
+  monthly?: Array<[string, number | null, number | null, (number | null)?]>;
+  /** [日期, 總值, 個股, 開盤當沖, 趨勢, 同額買大盤, 同額抱 0050 含息] */
+  curve: Array<[string, number, number, number, number, number, (number | null)?]>;
   positions: Array<{ code: string; name: string; shares: number; cost: number; price: number | null; ret: number | null }>;
   heldSince: string | null;
   holdings?: { trend: { code: string; shares: number; price: number | null; value: number; cash: number; since: string | null }; stocksCash: number };

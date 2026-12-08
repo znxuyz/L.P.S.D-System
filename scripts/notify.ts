@@ -27,6 +27,7 @@ type Paper = {
   days: number;
   ret: number;
   benchmark: number;
+  bench0050?: number | null;
   positions: Array<{ code: string; name: string }>;
   holdings?: { trend: { value: number; cash: number; price: number | null } };
   trend?: { nextHold: boolean; nextWeight?: number; bottomLeft?: number; ratio?: number | null; ma: number; dist: number; asOf: string; inTrend?: boolean; upRun?: number; dnRun?: number; band?: number; conf?: number };
@@ -87,7 +88,7 @@ const body = [
   `　${lWhen}`,
   rev ? `營收選股：${r}` : '',
   heat ? `融資熱度 ${Math.round(heat.now)}，找底燈號 ${light}` : '',
-  bt ? `回測（${bt.start} 起）帳戶 ${pct(bt.ret)}、大盤 ${pct(bt.benchmark)}` : '',
+  bt ? `回測（${bt.start} 起）帳戶 ${pct(bt.ret)}${bt.bench0050 != null ? `、抱 0050 含息 ${pct(bt.bench0050)}` : ''}、大盤 ${pct(bt.benchmark)}` : '',
   SITE,
 ]
   .filter(Boolean)

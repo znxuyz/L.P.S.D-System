@@ -87,14 +87,14 @@ function fwDayTrade(f: PredictData['forward']): string {
 
 /** 模型模擬帳戶：完全照事前存檔的預測自動下單（紙上交易）。 */
 /** 每年的報酬（帳戶、大盤），從每月報酬連乘。 */
-function yearly(p: PaperData): Array<[string, number, number]> {
-  const y = new Map<string, [number, number]>();
-  for (const [m, a, b] of p.monthly ?? []) {
+function yearly(p: PaperData): Array<[string, number, number, number | null]> {
+  const y = new Map<string, [number, number, number | null]>();
+  for (const [m, a, b, e] of p.monthly ?? []) {
     const k = m.slice(0, 4);
-    const v = y.get(k) ?? [1, 1];
-    y.set(k, [v[0] * (1 + (a ?? 0)), v[1] * (1 + (b ?? 0))]);
+    const v = y.get(k) ?? [1, 1, 1];
+    y.set(k, [v[0] * (1 + (a ?? 0)), v[1] * (1 + (b ?? 0)), e == null || v[2] == null ? null : v[2] * (1 + e)]);
   }
-  return [...y].map(([k, [a, b]]) => [k, a - 1, b - 1]);
+  return [...y].map(([k, [a, b, e]]) => [k, a - 1, b - 1, e == null ? null : e - 1]);
 }
 
 /**
@@ -205,8 +205,9 @@ function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | 
     } else rAct = '不買，持有現金';
     rWhen = `<b>下次換股</b>：${esc(rev.nextRebalance)} 開盤${rev.trendOk ? '換成當時營收選股前 20 檔（掉出名單的賣）' : '；那天大盤若已站回 200 日均線，就買當時營收選股前 20 檔，否則繼續持有現金'}。`;
   }
-  const btTxt = bt ? `回測（${esc(bt.start ?? '')} 起，扣成本）帳戶 <b class="${cls(bt.ret)}">${pctTxt(bt.ret, 0)}</b>、大盤 ${pctTxt(bt.benchmark, 0)}、最大回落 ${bt.maxDD != null ? pctTxt(bt.maxDD, 0) : '—'}` : '';
-  const liveTxt = p.days ? `；實盤（事前存檔，${esc(p.start ?? '')} 起 ${num(p.days)} 天）${pctTxt(p.ret, 1)}、大盤 ${pctTxt(p.benchmark, 1)}` : '';
+  const e50 = (x: PaperData, d: number) => (x.bench0050 != null ? `、<b>長期抱 0050（含配息）${pctTxt(x.bench0050, d)}</b>` : '');
+  const btTxt = bt ? `回測（${esc(bt.start ?? '')} 起，扣成本）帳戶 <b class="${cls(bt.ret)}">${pctTxt(bt.ret, 0)}</b>（最大回落 ${bt.maxDD != null ? pctTxt(bt.maxDD, 0) : '—'}）${e50(bt, 0)}${bt.maxDD0050 != null ? `（最大回落 ${pctTxt(bt.maxDD0050, 0)}）` : ''}、加權指數（不含息）${pctTxt(bt.benchmark, 0)}` : '';
+  const liveTxt = p.days ? `；實盤（事前存檔，${esc(p.start ?? '')} 起 ${num(p.days)} 天）${pctTxt(p.ret, 1)}${e50(p, 1)}、大盤 ${pctTxt(p.benchmark, 1)}` : '';
   return `<section class="pd-card glass pd-action" id="pd-action">
     <header class="pd-head"><div><p class="eyebrow">今天怎麼做・依 ${esc(tr.asOf)} 收盤</p><h2>下一個交易日開盤</h2></div></header>
     <div class="pd-act-row"><span class="pd-act-tag">00631L<small>資金一半</small></span><div><p class="pd-act-main ${lCls}">${lAct}${amt ? ` <small class="muted">${amt}</small>` : ''}</p><p class="pd-act-when">${lWhen}</p></div></div>
@@ -232,22 +233,25 @@ function paperHtml(p: PaperData | null, bt: PaperData | null, alt: PaperData | n
     <dl class="pd-stats">
       <div><dt>帳戶總值</dt><dd class="num ${cls(p.ret)}">${num(p.equity, 0)}</dd></div>
       <div><dt>總報酬</dt><dd class="num ${cls(p.ret)}">${pct(p.ret)}</dd></div>
+      <div><dt>同期間抱 0050（含配息）</dt><dd class="num ${cls(p.bench0050 ?? 0)}">${p.bench0050 != null ? pct(p.bench0050) : '—'}</dd></div>
       <div><dt>同期間買大盤</dt><dd class="num ${cls(p.benchmark)}">${pct(p.benchmark)}</dd></div>
       <div><dt>趨勢／營收選股</dt><dd class="num"><span class="${cls(p.books.trend)}">${pct(p.books.trend)}</span>／<span class="${cls(p.books.stocks)}">${pct(p.books.stocks)}</span></dd></div>
     </dl>
-    ${p.curve.length >= 2 ? lineChart(p.curve.map((c) => [c[0], c[1] / p.capital, c[5] / p.capital] as [string, number, number]), [{ name: '模型模擬帳戶', cls: 's1' }, { name: '同額買大盤', cls: 's3' }]) : ''}
+    ${p.curve.length >= 2 ? lineChart(p.curve.map((c) => [c[0], c[1] / p.capital, (c[6] ?? NaN) / p.capital, c[5] / p.capital] as [string, number, number, number]), [{ name: '模型模擬帳戶', cls: 's1' }, { name: '同額抱 0050（含配息）', cls: 's2' }, { name: '同額買大盤', cls: 's3' }]) : ''}
     ${holdingsHtml(p, tr)}
     ${tradesHtml(p, book)}`;
   const hist = bt && bt.days
     ? `<h3 class="pd-sub">歷史回測（${esc(bt.start ?? '')} ～ ${esc(bt.asOf ?? '')}，同一套規則）</h3>
     <dl class="pd-stats">
       <div><dt>總報酬</dt><dd class="num ${cls(bt.ret)}">${pct(bt.ret)}</dd></div>
+      <div><dt>同期間抱 0050（含配息）</dt><dd class="num ${cls(bt.bench0050 ?? 0)}">${bt.bench0050 != null ? pct(bt.bench0050) : '—'}</dd></div>
       <div><dt>同期間買大盤</dt><dd class="num ${cls(bt.benchmark)}">${pct(bt.benchmark)}</dd></div>
-      <div><dt>最大回落</dt><dd class="num down">${pct(bt.maxDD)}</dd></div>
+      <div><dt>最大回落（0050）</dt><dd class="num down">${pct(bt.maxDD)}${bt.maxDD0050 != null ? `<small>（${pct(bt.maxDD0050)}）</small>` : ''}</dd></div>
       <div><dt>趨勢／營收選股</dt><dd class="num"><span class="${cls(bt.books.trend)}">${pct(bt.books.trend)}</span>／<span class="${cls(bt.books.stocks)}">${pct(bt.books.stocks)}</span></dd></div>
     </dl>
-    ${lineChart(bt.curve.filter((_, i) => i % 5 === 0 || i === bt.curve.length - 1).map((c) => [c[0], c[1] / bt.capital, c[5] / bt.capital] as [string, number, number]), [{ name: '模擬帳戶（回測）', cls: 's1' }, { name: '同額買大盤', cls: 's3' }], { log: true })}
-    <div class="pd-table-wrap"><table class="pd-table"><thead><tr><th>年度</th><th class="num">帳戶</th><th class="num">大盤</th><th class="num">差距</th></tr></thead><tbody>${yearly(bt).map(([y, a, b]) => `<tr><td>${esc(y)}</td><td class="num ${cls(a)}">${pct(a)}</td><td class="num ${cls(b)}">${pct(b)}</td><td class="num ${cls(a - b)}">${pct(a - b)}</td></tr>`).join('')}</tbody></table></div>
+    ${lineChart(bt.curve.filter((_, i) => i % 5 === 0 || i === bt.curve.length - 1).map((c) => [c[0], c[1] / bt.capital, (c[6] ?? NaN) / bt.capital, c[5] / bt.capital] as [string, number, number, number]), [{ name: '模擬帳戶（回測）', cls: 's1' }, { name: '同額抱 0050（含配息）', cls: 's2' }, { name: '同額買大盤', cls: 's3' }], { log: true })}
+    <div class="pd-table-wrap"><table class="pd-table"><thead><tr><th>年度</th><th class="num">帳戶</th><th class="num">0050 含息</th><th class="num">大盤</th><th class="num">贏 0050</th></tr></thead><tbody>${yearly(bt).map(([y, a, b, e]) => `<tr><td>${esc(y)}</td><td class="num ${cls(a)}">${pct(a)}</td><td class="num ${cls(e ?? 0)}">${e == null ? '—' : pct(e)}</td><td class="num ${cls(b)}">${pct(b)}</td><td class="num ${cls(e == null ? 0 : a - e)}">${e == null ? '—' : pct(a - e)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="pd-note">比較基準：加權指數是<b>不含配息</b>的價格指數（每年少算約 3～4%），所以另外放「同一天把 100 萬全買 0050、一直抱著、配息再投入」——這是什麼都不用做的替代方案，<b>模型要贏它才值得花力氣</b>。</p>
     ${alt?.days ? `<p class="pd-note">對照：<b>不依波動調整</b>（趨勢部位一律 100%）同期間總報酬 ${pct(alt.ret)}、最大回落 ${pct(alt.maxDD)}。波動調整少賺一些，換來最大回落從 ${pct(alt.maxDD)} 降到 ${pct(bt.maxDD)}；真錢的話，回落太深最容易撐不住而在低點認賠。</p>` : ''}
     <p class="pd-note is-warn">回測的個股與當沖預測都是逐段往前滾（每天只用那天以前的資料）。但要誠實說：這套配置是看過 2022～2026 的回測後才決定的（個股改用營收選股、拿掉當沖）；趨勢規則本身是公開文獻的標準設定（200 日均線），沒有用這段資料調參數。槓桿 ETF 的回落比大盤大，而且盤整來回震盪時會被巴（2020～2026 共換手約 18 次）。真正公正的成績看上面的「實盤」。</p>`
     : '';

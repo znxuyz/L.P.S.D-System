@@ -118,7 +118,17 @@ interface Trade {
   note: string;
 }
 const trades: Trade[] = [];
-const equityRows: Array<[string, number, number, number, number, number]> = [];
+const equityRows: Array<[string, number, number, number, number, number, number | null]> = [];
+
+/**
+ * 比較基準：同一天開盤把 100 萬全部買 0050、一直抱著、配息再投入（扣一次買進手續費）。
+ * 加權指數是「價格指數」不含配息（每年約少 3～4%），只跟它比會把帳戶看得太好；0050 含息才是一般人最簡單的替代方案。
+ * 配息用除權息明細（除息前收盤 ÷ 除息參考價），價格用分割還原後的日 K。
+ */
+const divFactor0050 = new Map<string, number>();
+for (const f of readdirSync(join(dir, 'exrights')).filter((f) => /^\d{4}\.json$/.test(f)))
+  for (const r of read<Array<[string, string, number, number, number, string]>>(join(dir, 'exrights', f), []))
+    if (r[1] === '0050' && String(r[5]).includes('息') && r[4] > 0 && r[2] > r[4]) divFactor0050.set(r[0], r[2] / (r[2] - r[4]));
 
 /**
  * 營收選股分 REV_TRANCHES 批：每批各抱 N 個月，每個換股日只換其中一批（輪流）。預設 1＝每月全換（正式帳戶）。
@@ -236,6 +246,9 @@ const TO = process.env.PAPER_TO ?? '9999';
 const startIdx = firstArch ? cal.findIndex((d) => d > firstArch && d >= FROM) : -1;
 if (startIdx > 0) {
   const ix0 = taiex[startIdx - 1][4];
+  // 0050 含息：開盤買進的「單位數」，除息日依配息比例增加（＝配息再投入）
+  const k50 = kOf('0050');
+  let u50: number | null = null;
   for (let i = startIdx; i < cal.length && cal[i] <= TO; i++) {
     const D = cal[i];
     const prev = cal[i - 1];
@@ -325,30 +338,46 @@ if (startIdx > 0) {
     for (const t of tranches) stockVal += t.cash;
     for (const p of tranches.flatMap((t) => t.pos)) stockVal += p.shares * (kOf(p.code).get(D)?.[3] ?? [...kOf(p.code).entries()].filter(([d]) => d <= D).at(-1)?.[1][3] ?? p.cost);
     const trVal = trCash + trShares * (L?.[3] ?? [...kOf('00631L').entries()].filter(([d]) => d <= D).at(-1)?.[1][3] ?? 0);
-    equityRows.push([D, r2(stockVal + dtCash + trVal), r2(stockVal), r2(dtCash), r2(trVal), r2(CAPITAL * (taiex[i][4] / ix0))]);
+    const b50 = k50.get(D);
+    if (u50 == null && b50?.[0]) u50 = CAPITAL / (b50[0] * (1 + FEE));
+    else if (u50 != null && divFactor0050.has(D)) u50 *= divFactor0050.get(D)!;
+    const c50 = b50?.[3] ?? [...k50.entries()].filter(([d]) => d <= D).at(-1)?.[1][3];
+    equityRows.push([D, r2(stockVal + dtCash + trVal), r2(stockVal), r2(dtCash), r2(trVal), r2(CAPITAL * (taiex[i][4] / ix0)), u50 != null && c50 ? r2(u50 * c50) : null]);
   }
 }
 
 const last = equityRows.at(-1);
 const lastDay = last?.[0] ?? cal.at(-1)!;
-let peak = -Infinity;
-let maxDD = 0;
-for (const r of equityRows) (peak = Math.max(peak, r[1])), (maxDD = Math.min(maxDD, r[1] / peak - 1));
+const ddOf = (col: number) => {
+  let pk = -Infinity;
+  let dd = 0;
+  for (const r of equityRows) {
+    const v = r[col];
+    if (v == null) continue;
+    pk = Math.max(pk, v as number);
+    dd = Math.min(dd, (v as number) / pk - 1);
+  }
+  return dd;
+};
+const maxDD = ddOf(1);
+const last50 = equityRows.findLast((r) => r[6] != null)?.[6] ?? null;
 const bookStat = (b: Trade['book']) => {
   const t = trades.filter((x) => x.book === b && x.pnl != null);
   return { trades: t.length, win: t.length ? r5(t.filter((x) => x.pnl! > 0).length / t.length) : null };
 };
 // 每個月的報酬（帳戶與大盤）
-const monthly: Array<[string, number | null, number | null]> = [];
+const monthly: Array<[string, number | null, number | null, number | null]> = [];
 {
   let prevEq = CAPITAL;
   let prevBm = CAPITAL;
+  let prev50 = CAPITAL;
   equityRows.forEach((r, k) => {
     const nx = equityRows[k + 1];
     if (nx && nx[0].slice(0, 7) === r[0].slice(0, 7)) return;
-    monthly.push([r[0].slice(0, 7), r5(r[1] / prevEq - 1), r5(r[5] / prevBm - 1)]);
+    monthly.push([r[0].slice(0, 7), r5(r[1] / prevEq - 1), r5(r[5] / prevBm - 1), r[6] != null ? r5(r[6] / prev50 - 1) : null]);
     prevEq = r[1];
     prevBm = r[5];
+    if (r[6] != null) prev50 = r[6];
   });
 }
 const out = {
@@ -366,7 +395,11 @@ const out = {
     : { stocks: 0, dayTrade: 0, trend: 0 },
   // 同期間把 100 萬買加權指數放著
   benchmark: last ? r5(last[5] / CAPITAL - 1) : 0,
+  // 同期間把 100 萬買 0050 抱著、配息再投入
+  bench0050: last50 != null ? r5(last50 / CAPITAL - 1) : null,
   maxDD: r5(maxDD),
+  maxDDIndex: r5(ddOf(5)),
+  maxDD0050: last50 != null ? r5(ddOf(6)) : null,
   stats: { stocks: bookStat('stocks'), dayTrade: bookStat('dayTrade'), trend: bookStat('trend') },
   // 趨勢部位：目前持有什麼、下一個交易日該持有什麼（看最新收盤與 200 日均線）
   trend: (() => {
@@ -402,5 +435,5 @@ const out = {
   tradeCount: trades.length,
 };
 writeFileSync(join(dir, process.env.PAPER_OUT ?? 'paper.json'), JSON.stringify(out));
-console.log(`模擬帳戶：${out.days} 天（${out.start ?? '—'} ～ ${out.asOf ?? '—'}），總報酬 ${out.ret}，大盤 ${out.benchmark}，最大回落 ${out.maxDD}，交易 ${trades.length} 筆`);
+console.log(`模擬帳戶：${out.days} 天（${out.start ?? '—'} ～ ${out.asOf ?? '—'}），總報酬 ${out.ret}，大盤 ${out.benchmark}，0050 含息 ${out.bench0050}（最大回落 ${out.maxDD0050}），最大回落 ${out.maxDD}，交易 ${trades.length} 筆`);
 console.log('  各部位：', JSON.stringify(out.books), JSON.stringify(out.stats));
