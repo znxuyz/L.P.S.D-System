@@ -73,6 +73,8 @@ jobs:
           # 對照：不依波動調整（趨勢部位一律 100%）
           if [ -d .backfill ]; then VOL_TARGET=0 FORECASTS_DIR=.backfill PAPER_FROM=2022-01-01 PAPER_OUT=paper-backtest-novt.json node scripts/paper-trade.ts .data; fi
           if [ -d .backfill ]; then REV_TRANCHES=2 FORECASTS_DIR=.backfill PAPER_FROM=2022-01-01 PAPER_OUT=paper-backtest-2t.json node scripts/paper-trade.ts .data; fi
+          # 前瞻登記簿：登記後才開始計分的新策略（docs/strategy-registry.md）；失敗不擋部署
+          if [ -f .data/index/TAIEX.json ]; then node scripts/forward-registry.ts .data || echo "前瞻登記簿失敗，略過"; fi
           # 沒有即時行情金鑰時首頁用的最近一個交易日收盤資料
           node scripts/close-snapshot.ts .data
           # 台美聯動籌碼熱度指數（Python；FRED、FinMind 抓不到時只用手上有的指標，失敗也不影響部署）
