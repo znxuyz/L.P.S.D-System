@@ -1,0 +1,39 @@
+name: Blind test 2000-2009
+
+# 閉眼測試二（docs/blind-test-2000-2009.md）：第一次抓 2000～2009 加權指數，照凍結的規則跑一次。
+# 只讀不寫：結果印在執行紀錄與摘要，另存成 artifact；不推到任何分支。
+on:
+  push:
+    paths:
+      - scripts/blind-trend.ts
+      - .github/workflows/blind-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 2010～2019 加權指數（data 分支）
+        run: |
+          git fetch --depth=1 origin data
+          git show FETCH_HEAD:index/TAIEX.json > /tmp/TAIEX.json
+      - name: 閉眼測試
+        env:
+          BLIND_OUT: blind-out
+          TAIEX_2010: /tmp/TAIEX.json
+        run: |
+          node scripts/blind-trend.ts
+          cat blind-out/blind-result.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blind-test-2000-2009
+          path: blind-out/
