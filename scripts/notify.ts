@@ -82,8 +82,10 @@ if (rev) {
   r += `（下次換股 ${rev.nextRebalance}）`;
 }
 const light = heat?.bottom?.state === 'go' ? '綠燈（斷頭潮）' : heat?.bottom?.state === 'watch' ? '黃燈' : '沒亮';
-const title = `${act ? '要動作' : '不用動作'}｜依 ${tr.asOf} 收盤，下一個交易日開盤`;
+const title = `真錢：續抱 0050，不用動作｜模擬帳戶${act ? '要動作' : '不用動作'}（依 ${tr.asOf} 收盤）`;
 const body = [
+  '真錢只放一直抱 0050（閉眼測試沒通過，模型不放真錢）',
+  '— 模型模擬帳戶 —',
   `00631L：${l}`,
   `　${lWhen}`,
   rev ? `營收選股：${r}` : '',

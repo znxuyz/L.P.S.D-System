@@ -209,11 +209,13 @@ function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | 
   const btTxt = bt ? `回測（${esc(bt.start ?? '')} 起，扣成本）帳戶 <b class="${cls(bt.ret)}">${pctTxt(bt.ret, 0)}</b>（最大回落 ${bt.maxDD != null ? pctTxt(bt.maxDD, 0) : '—'}）${e50(bt, 0)}${bt.maxDD0050 != null ? `（最大回落 ${pctTxt(bt.maxDD0050, 0)}）` : ''}、加權指數（不含息）${pctTxt(bt.benchmark, 0)}` : '';
   const liveTxt = p.days ? `；實盤（事前存檔，${esc(p.start ?? '')} 起 ${num(p.days)} 天）${pctTxt(p.ret, 1)}${e50(p, 1)}、大盤 ${pctTxt(p.benchmark, 1)}` : '';
   return `<section class="pd-card glass pd-action" id="pd-action">
-    <header class="pd-head"><div><p class="eyebrow">今天怎麼做・依 ${esc(tr.asOf)} 收盤</p><h2>下一個交易日開盤</h2></div></header>
-    <div class="pd-act-row"><span class="pd-act-tag">00631L<small>資金一半</small></span><div><p class="pd-act-main ${lCls}">${lAct}${amt ? ` <small class="muted">${amt}</small>` : ''}</p><p class="pd-act-when">${lWhen}</p></div></div>
-    ${rev ? `<div class="pd-act-row"><span class="pd-act-tag">營收選股<small>資金一半</small></span><div><p class="pd-act-main">${rAct}</p><p class="pd-act-when">${rWhen}</p></div></div>` : ''}
+    <header class="pd-head"><div><p class="eyebrow">今天怎麼做・依 ${esc(tr.asOf)} 收盤</p><h2>真錢：一直抱 0050</h2></div></header>
+    <div class="pd-act-row"><span class="pd-act-tag">真錢<small>全部</small></span><div><p class="pd-act-main up">續抱 0050，不用動作</p><p class="pd-act-when"><b>怎麼做</b>：手上沒有就分批買進（例如每月定期定額），配息再投入；不因為漲跌、也不因為下面的模型訊號買賣。<b>為什麼</b>：事先登記的兩次閉眼測試（從沒用過的歷史資料），模型規則只在 2000～2009 兩次大空頭贏，2010～2019 盤整十年輸給一直抱 0050（年化 +3.9% vs +6.4%），照事先定好的規則不放真錢（docs/blind-test-2000-2009.md）。</p></div></div>
+    <h3 class="pd-sub">模型模擬帳戶<small class="muted">（不放真錢，用事前存檔累積實盤證據；照做等於自己承擔沒通過檢驗的風險）</small></h3>
+    <div class="pd-act-row"><span class="pd-act-tag">00631L<small>模擬・一半</small></span><div><p class="pd-act-main ${lCls}">${lAct}${amt ? ` <small class="muted">${amt}</small>` : ''}</p><p class="pd-act-when">${lWhen}</p></div></div>
+    ${rev ? `<div class="pd-act-row"><span class="pd-act-tag">營收選股<small>模擬・一半</small></span><div><p class="pd-act-main">${rAct}</p><p class="pd-act-when">${rWhen}</p></div></div>` : ''}
     <div class="pd-act-row"><span class="pd-act-tag">當沖<small>不放錢</small></span><div><p class="pd-act-main muted">${dtv === 'signal' ? '開盤後看下方「當沖」區塊：輸入開盤價與資金，會直接算出買／賣幾張、收盤前平倉' : '不做當沖'}</p><p class="pd-act-when">${dtv === 'signal' ? '當沖模型回測統計上贏過成本，但風險高，請小量。' : '開盤跳空當沖、盤中進出場點兩套模型回測都<b>沒有穩定贏過交易成本</b>（t 值要大於 2），所以下方的做多／做空只是紀錄，不是下單建議。哪天通過檢驗，這裡會直接寫出買賣幾張、什麼價格。'}</p></div></div>
-    <p class="muted pd-small">${btTxt}${liveTxt}。照模擬帳戶的規則（下方「模擬帳戶」有完整說明與每一筆交易）；盤中預測、當沖只是參考，不放錢。<b>要誠實說</b>：趨勢部位在從沒用過的 2010～2019 閉眼測試<b>沒有通過</b>（年化 +1.0%，同期加權指數 +4.1%；盤整行情會反覆進出），2020 年後的好成績主要來自大趨勢行情。不構成投資建議。</p>
+    <p class="muted pd-small">${btTxt}${liveTxt}。模擬帳戶的完整規則與每一筆交易在下方「模擬帳戶」。2020 年後的好成績主要來自大趨勢行情；20 年來看，趨勢規則的價值是<b>大空頭時少賠</b>（2008 年躲掉大部分跌幅），代價是盤整年份落後——是保險，不是賺錢機器。不構成投資建議。</p>
   </section>`;
 }
 
