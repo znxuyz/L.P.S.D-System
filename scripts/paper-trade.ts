@@ -29,6 +29,7 @@ import { join } from 'node:path';
 import { isRebalanceDate } from './lib/revDates.ts';
 import { adjustForSplits, detectSplits } from '../web/src/domain/splits.ts';
 import { readPreOpen } from './lib/archive.ts';
+import { bottomDays, costModel, needsRebalance, trendStates, trendWeightAt, volStats } from './lib/trendRule.ts';
 
 const dir = process.argv[2] ?? 'data';
 const FDIR = process.env.FORECASTS_DIR;
@@ -56,27 +57,7 @@ const ETF_TAX = 0.001;
  */
 const ODD = Number(process.env.PAPER_ODD_SPREAD ?? 0.005);
 const MIN_FEE = Number(process.env.PAPER_MIN_FEE ?? 20);
-const feeOf = (amt: number) => (amt > 0 ? Math.max(MIN_FEE, amt * FEE) : 0);
-/** 買 shares 股要付的總金額（含手續費）。 */
-const buyCost = (px: number, shares: number) => {
-  const lots = Math.floor(shares / 1000) * 1000;
-  const a = lots * px;
-  const b = (shares - lots) * px * (1 + ODD);
-  return a + b + feeOf(a) + feeOf(b);
-};
-/** 賣 shares 股拿回的金額（扣手續費、證交稅）。 */
-const sellValue = (px: number, shares: number, tax: number) => {
-  const lots = Math.floor(shares / 1000) * 1000;
-  const a = lots * px;
-  const b = (shares - lots) * px * (1 - ODD);
-  return a + b - feeOf(a) - feeOf(b) - (a + b) * tax;
-};
-/** 預算內最多能買幾股。 */
-const maxShares = (px: number, budget: number) => {
-  let n = Math.floor(budget / (px * (1 + FEE)));
-  while (n > 0 && buyCost(px, n) > budget) n -= Math.max(1, Math.ceil((buyCost(px, n) - budget) / (px * (1 + ODD + FEE))));
-  return Math.max(0, n);
-};
+const { buyCost, sellValue, maxShares } = costModel({ fee: FEE, odd: ODD, minFee: MIN_FEE });
 const CASH_RATE = 0.015;
 /** 依波動調整持有比例；VOL_TARGET=0 關掉（比較用）。 */
 const VOL_TARGET = process.env.VOL_TARGET !== '0';
@@ -154,24 +135,7 @@ const aboveMa = (i: number) => {
   return taiex[i][4] > sm / MA_N;
 };
 // 加權指數近 20 日波動（年化）與「到前一天為止」的中位數
-const ixLr = taiex.map((r, i) => (i ? Math.log(r[4] / taiex[i - 1][4]) : 0));
-const vol20 = taiex.map((_, i) => {
-  if (i < 20) return NaN;
-  let s = 0;
-  let s2 = 0;
-  for (let j = i - 19; j <= i; j++) (s += ixLr[j]), (s2 += ixLr[j] ** 2);
-  return Math.sqrt(Math.max(0, s2 / 20 - (s / 20) ** 2) * 252);
-});
-const volMed: number[] = [];
-{
-  const sorted: number[] = [];
-  for (let i = 0; i < taiex.length; i++) {
-    volMed.push(sorted.length ? sorted[Math.floor(sorted.length / 2)] : NaN);
-    if (Number.isFinite(vol20[i])) sorted.splice(sorted.findIndex((x) => x > vol20[i]) < 0 ? sorted.length : sorted.findIndex((x) => x > vol20[i]), 0, vol20[i]);
-  }
-  // 最後一天之後（下一個交易日）用的中位數
-  volMed.push(sorted.length ? sorted[Math.floor(sorted.length / 2)] : NaN);
-}
+const { vol20, volMed } = volStats(taiex.map((r) => r[4]));
 /**
  * 進出場加緩衝與確認（減少在均線附近來回被洗）：收盤高於 200 日均線 1% 以上「連續 3 天」才算站上（隔天開盤買），
  * 低於均線 1% 以上連續 3 天才算跌破（隔天開盤賣），其他時候維持原本的狀態。TREND_BAND=0、TREND_CONF=1 就是舊規則（比較用）。
@@ -181,28 +145,7 @@ const volMed: number[] = [];
  */
 const BAND = Number(process.env.TREND_BAND ?? 0.01);
 const CONF = Math.max(1, Number(process.env.TREND_CONF ?? 3));
-/** inTrend[i]：第 i 天收盤後是不是「站上」狀態；upRun／dnRun：連續幾天在緩衝帶之外。 */
-const inTrend: boolean[] = [];
-const upRun: number[] = [];
-const dnRun: number[] = [];
-{
-  let on = false;
-  let up = 0;
-  let dn = 0;
-  let sum = 0;
-  for (let i = 0; i < taiex.length; i++) {
-    sum += taiex[i][4] - (i >= MA_N ? taiex[i - MA_N][4] : 0);
-    const m = i >= MA_N - 1 ? sum / MA_N : NaN;
-    const cl = taiex[i][4];
-    up = Number.isFinite(m) && cl > m * (1 + BAND) ? up + 1 : 0;
-    dn = Number.isFinite(m) && cl < m * (1 - BAND) ? dn + 1 : 0;
-    if (!on && up >= CONF) on = true;
-    else if (on && dn >= CONF) on = false;
-    inTrend.push(on);
-    upRun.push(up);
-    dnRun.push(dn);
-  }
-}
+const { inTrend, upRun, dnRun } = trendStates(taiex.map((r) => r[4]), { maN: MA_N, band: BAND, conf: CONF });
 const trendOn = (i: number) => i >= 0 && !!inTrend[i];
 
 /**
@@ -219,26 +162,9 @@ const BOTTOM_TH = Number(process.env.BOTTOM_TH ?? 140);
 const BOTTOM_HOLD = Number(process.env.BOTTOM_HOLD ?? 20);
 const ratioOf = new Map<string, number>();
 for (const r of read<{ rows: Array<[string, number | null]> }>(join(dir, 'market-risk.json'), { rows: [] }).rows) if (r[1] != null && r[1] > 0) ratioOf.set(r[0], r[1]);
-/** bottomLeft[i]：第 i 天收盤後，抄底期還剩幾天（0＝不在抄底期）。 */
-const bottomLeft: number[] = [];
-{
-  let k = 0;
-  for (let i = 0; i < taiex.length; i++) {
-    const below = i >= MA_N - 1 && !trendOn(i);
-    const r = ratioOf.get(taiex[i][0]);
-    if (!below) k = 0;
-    else if (BOTTOM && r != null && r < BOTTOM_TH) k = BOTTOM_HOLD;
-    else if (k > 0) k--;
-    bottomLeft.push(k);
-  }
-}
+const bottomLeft = bottomDays(taiex.length, inTrend, (i) => ratioOf.get(taiex[i][0]), { maN: MA_N, enabled: BOTTOM, th: BOTTOM_TH, hold: BOTTOM_HOLD });
 /** 第 i 天收盤後算出的「下一個交易日」00631L 持有比例（0～1）。 */
-const trendWeight = (i: number) => {
-  if (!trendOn(i) && !bottomLeft[i]) return 0;
-  if (!VOL_TARGET) return 1;
-  const w = volMed[i + 1] / vol20[i];
-  return Number.isFinite(w) ? Math.max(0, Math.min(1, w)) : 1;
-};
+const trendWeight = (i: number) => trendWeightAt(i, { inTrend, bottomLeft, vol20, volMed }, VOL_TARGET);
 const maOf = (i: number) => (i < MA_N - 1 ? NaN : taiex.slice(i - MA_N + 1, i + 1).reduce((t, r) => t + r[4], 0) / MA_N);
 
 const FROM = process.env.PAPER_FROM ?? '0000';
@@ -308,8 +234,7 @@ if (startIdx > 0) {
       const want = trendWeight(i - 1);
       const val = trCash + trShares * L[0];
       const cur = val > 0 ? (trShares * L[0]) / val : 0;
-      const full = want === 0 || cur === 0;
-      if ((full && want !== cur && (want === 0 ? trShares > 0 : want >= 0.2)) || (!full && Math.abs(want - cur) > 0.2)) {
+      if (needsRebalance(want, cur, trShares > 0)) {
         const target = maxShares(L[0], want * val);
         const diff = target - trShares;
         const why = want === 0 ? (trSince && bottomLeft[i - 2] === 1 ? '抄底期結束、仍在 200 日均線之下，換現金' : `加權指數連續 ${CONF} 天低於 200 日均線 ${BAND * 100}% 以上，換現金`) : cur === 0 ? (bottomLeft[i - 1] && !trendOn(i - 1) ? `融資維持率跌破 ${BOTTOM_TH}%（斷頭潮），均線下抄底 ${BOTTOM_HOLD} 天（持有 ${Math.round(want * 100)}%）` : `加權指數連續 ${CONF} 天高於 200 日均線 ${BAND * 100}% 以上，買進（持有 ${Math.round(want * 100)}%）`) : `波動變化，持有比例 ${Math.round(cur * 100)}% → ${Math.round(want * 100)}%`;
