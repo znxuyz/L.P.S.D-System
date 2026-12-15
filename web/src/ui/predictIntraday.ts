@@ -694,7 +694,7 @@ export function intradayHtml(d: IntradayData | null | undefined, st: IntradaySta
       <div><dt>${now == null ? '預測開盤' : '現在'}</dt><dd class="num">${num(L(now ?? f.open), 2)}${now == null ? ` <small class="${cls(f.open - v.P0)}">${pctTxt(L(f.open) / L(v.P0) - 1)}</small>` : v.live && v.Lnow ? ' <small class="muted">00631L 實價；預測線從這裡出發</small>' : ''}</dd></div>
       <div><dt>${v.k >= 0 ? '預測收盤<small class="muted">（開盤後方向沒把握，回測約 52～57%）</small>' : '預測收盤（方向預測）'}</dt><dd class="num ${v.k >= 0 ? '' : cls((mainClose ?? v.P0) - v.P0)}">${mainClose ? num(L(mainClose), 2) : '—'} <small>${mainClose ? pctTxt(L(mainClose) / L(v.P0) - 1) : ''}</small></dd></div>
       <div><dt>收盤約 80% 區間</dt><dd class="num">${last ? `${num(L(last.lo), 2)}～${num(L(last.hi), 2)}` : '—'}</dd></div>
-      <div><dt>預估今日最高／最低</dt><dd class="num"><span class="up">${num(L(f.dayHigh), 2)}</span>／<span class="down">${num(L(f.dayLow), 2)}</span></dd></div>
+      <div><dt>預估今日最高／最低<small class="muted">（是「平均會到哪」不是上下限；2025-11 以後約 65% 的日子實際會突破，波動大的日子突破更多）</small></dt><dd class="num"><span class="up">${num(L(f.dayHigh), 2)}</span>／<span class="down">${num(L(f.dayLow), 2)}</span></dd></div>
       ${actualClose != null ? (v.L0 && v.Lday ? `<div><dt>實際收盤／最高／最低<small class="muted">（00631L 實價）</small></dt><dd class="num">${num(v.Lday[3], 2)} <small>${num(v.Lday[1], 2)}／${num(v.Lday[2], 2)}</small></dd></div>` : `<div><dt>實際收盤／最高／最低</dt><dd class="num">${num(L(actualClose), 2)} <small>${num(L(Math.max(...v.ix.map((x) => x[1]))), 2)}／${num(L(Math.min(...v.ix.map((x) => x[2]))), 2)}</small></dd></div>`) : ''}
     </dl>
     ${chart(d, v, f, st, an, ko)}
