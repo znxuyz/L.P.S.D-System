@@ -210,7 +210,7 @@ function actionHtml(p: PaperData | null, bt: PaperData | null, rev: RevStocks | 
   const liveTxt = p.days ? `；實盤（事前存檔，${esc(p.start ?? '')} 起 ${num(p.days)} 天）${pctTxt(p.ret, 1)}${e50(p, 1)}、大盤 ${pctTxt(p.benchmark, 1)}` : '';
   return `<section class="pd-card glass pd-action" id="pd-action">
     <header class="pd-head"><div><p class="eyebrow">今天怎麼做・依 ${esc(tr.asOf)} 收盤</p><h2>真錢：一直抱 0050</h2></div></header>
-    <div class="pd-act-row"><span class="pd-act-tag">真錢<small>全部</small></span><div><p class="pd-act-main up">續抱 0050，不用動作</p><p class="pd-act-when"><b>怎麼做</b>：手上沒有就分批買進（例如每月定期定額），配息再投入；不因為漲跌、也不因為下面的模型訊號買賣。<b>為什麼</b>：事先登記的兩次閉眼測試（從沒用過的歷史資料），模型規則只在 2000～2009 兩次大空頭贏，2010～2019 盤整十年輸給一直抱 0050（年化 +3.9% vs +6.4%），照事先定好的規則不放真錢（docs/blind-test-2000-2009.md）。</p></div></div>
+    <div class="pd-act-row"><span class="pd-act-tag">真錢<small>全部</small></span><div><p class="pd-act-main up">續抱 0050，不用動作</p><p class="pd-act-when"><b>怎麼做</b>：手上沒有就分批買進（例如每月定期定額），配息再投入；不因為漲跌、也不因為下面的模型訊號買賣。${p.p0050 ? `<br><b>0050 ${esc(p.p0050.date.slice(5))} 收盤 ${num(p.p0050.close, 2)} 元</b>（一張 1,000 股約 ${num(p.p0050.close * 1000, 0)} 元；買不起一張就買零股）。<label class="pd-dca">每月投入 <input type="number" id="pd-dca" min="0" step="1000" inputmode="numeric" value="10000" data-px="${p.p0050.close}" /> 元</label> → <b id="pd-dca-out"></b>` : ''}<b>為什麼</b>：事先登記的兩次閉眼測試（從沒用過的歷史資料），模型規則只在 2000～2009 兩次大空頭贏，2010～2019 盤整十年輸給一直抱 0050（年化 +3.9% vs +6.4%），照事先定好的規則不放真錢（docs/blind-test-2000-2009.md）。</p></div></div>
     <h3 class="pd-sub">模型模擬帳戶<small class="muted">（不放真錢，用事前存檔累積實盤證據；照做等於自己承擔沒通過檢驗的風險）</small></h3>
     <div class="pd-act-row"><span class="pd-act-tag">00631L<small>模擬・一半</small></span><div><p class="pd-act-main ${lCls}">${lAct}${amt ? ` <small class="muted">${amt}</small>` : ''}</p><p class="pd-act-when">${lWhen}</p></div></div>
     ${rev ? `<div class="pd-act-row"><span class="pd-act-tag">營收選股<small>模擬・一半</small></span><div><p class="pd-act-main">${rAct}</p><p class="pd-act-when">${rWhen}</p></div></div>` : ''}
@@ -751,6 +751,26 @@ function draw(root: HTMLElement, onStock: (code: string) => void): void {
     }),
   );
   drawIntra(root);
+  // 0050 定期定額試算：金額 ÷ 收盤價（含 0.1425% 手續費）
+  const dca = root.querySelector<HTMLInputElement>('#pd-dca');
+  const dcaOut = root.querySelector<HTMLElement>('#pd-dca-out');
+  if (dca && dcaOut) {
+    try {
+      const v = localStorage.getItem('pd-dca');
+      if (v) dca.value = v;
+    } catch {}
+    const upd = () => {
+      const px = Number(dca.dataset.px);
+      const amt = Number(dca.value);
+      const n = px > 0 && amt > 0 ? Math.floor(amt / (px * (1 + 0.001425))) : 0;
+      dcaOut.textContent = n ? `約 ${n.toLocaleString('en-US')} 股（${Math.round(n * px).toLocaleString('en-US')} 元＋手續費）` : '金額不夠買 1 股';
+      try {
+        localStorage.setItem('pd-dca', dca.value);
+      } catch {}
+    };
+    dca.addEventListener('input', upd);
+    upd();
+  }
   // 當沖：輸入開盤價即時算
   const dt = d.dayTrade;
   const input = root.querySelector<HTMLInputElement>('#pd-open');

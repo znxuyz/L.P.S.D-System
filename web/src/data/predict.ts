@@ -221,6 +221,7 @@ export interface PaperData {
   benchmark: number;
   /** 同期間 100 萬買 0050 抱著、配息再投入 */
   bench0050?: number | null;
+  p0050?: { date: string; close: number } | null;
   maxDD?: number | null;
   maxDDIndex?: number | null;
   maxDD0050?: number | null;
