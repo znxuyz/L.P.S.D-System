@@ -322,6 +322,11 @@ const out = {
   benchmark: last ? r5(last[5] / CAPITAL - 1) : 0,
   // 同期間把 100 萬買 0050 抱著、配息再投入
   bench0050: last50 != null ? r5(last50 / CAPITAL - 1) : null,
+  // 0050 最新收盤（網頁「今天怎麼做」算每月定期定額可以買幾股）
+  p0050: (() => {
+    const e = [...kOf('0050').entries()].at(-1);
+    return e ? { date: e[0], close: r2(e[1][3]) } : null;
+  })(),
   maxDD: r5(maxDD),
   maxDDIndex: r5(ddOf(5)),
   maxDD0050: last50 != null ? r5(ddOf(6)) : null,
