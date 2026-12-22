@@ -545,6 +545,22 @@ function linesTableOf(lines: NonNullable<IntradayData['lines']>, lev: number, ti
     <p class="muted pd-small">大字：每根 K 棒收盤價的平均誤差（換算成上面選的標的，越小越準，紅色是該時間點最準的線）。方向：預測的收盤比現在高或低，跟實際一致的比例（50% 等於擲硬幣）。最準：五條線裡這條最接近實際走勢的天數比例。</p>`;
 }
 
+/** n 次丟銅板（機率 1/2）要中幾次以上，碰巧的機率才低於 5%（單尾）。 */
+export function binomNeed(n: number): number {
+  let c = 1;
+  let tail = 0;
+  const pmf: number[] = [];
+  for (let k = 0; k <= n; k++) {
+    pmf.push(c / 2 ** n);
+    c = (c * (n - k)) / (k + 1);
+  }
+  for (let k = n; k >= 0; k--) {
+    tail += pmf[k];
+    if (tail > 0.05) return k + 1;
+  }
+  return 0;
+}
+
 /** 事前存檔的實盤成績：每天收盤後就存好的預測 vs 之後的實際走勢。 */
 function forwardHtml(d: IntradayData, lev: number): string {
   const f = d.forward;
@@ -558,7 +574,9 @@ function forwardHtml(d: IntradayData, lev: number): string {
       <div><dt>存檔天數</dt><dd class="num">${num(f.days)}</dd></div>
       <div><dt>收盤方向猜對（綜合／模型／相似日）</dt><dd class="num">${f.hit.blend}／${f.hit.model}／${f.hit.avg} <small>共 ${f.days} 天</small></dd></div>
       <div><dt>每根誤差（綜合／不會動）</dt><dd class="num">${num(f.rmse.blend * lev * 100, 2)}%／${num(f.rmse.flat * lev * 100, 2)}%</dd></div>
+      <div><dt>預估最高／最低被突破</dt><dd class="num">${f.rows.filter((r) => r.hiErr < 0).length}／${f.rows.filter((r) => r.loErr > 0).length} <small>共 ${f.rows.length} 天</small></dd></div>
     </dl>
+    <p class="muted pd-small">怎麼看：丟銅板平均也會猜對一半（${num(f.days / 2, 0)} 天）；${f.days} 天裡要猜對 <b>${binomNeed(f.days)}</b> 天以上，才算統計上贏過運氣（只有 5% 機率是碰巧）。預估最高／最低是「平均會到哪」，被突破一半左右是正常的。</p>
     <div class="pd-table-wrap"><table class="pd-table"><thead><tr><th>交易日</th><th class="num">綜合預測</th><th class="num">模型主線</th><th class="num">相似日平均</th><th class="num">實際</th><th class="num">每根誤差<br><small>綜合／不會動</small></th></tr></thead>
     <tbody>${f.rows
       .map((r) => `<tr><td class="num">${esc(r.date)}</td><td class="num ${cls(r.blend - r.P0)}">${p(r.blend, r.P0)} ${mark(r.blend, r)}</td><td class="num ${cls(r.model - r.P0)}">${p(r.model, r.P0)} ${mark(r.model, r)}</td><td class="num ${cls(r.avg - r.P0)}">${p(r.avg, r.P0)} ${mark(r.avg, r)}</td><td class="num ${cls(r.actual - r.P0)}">${p(r.actual, r.P0)}</td><td class="num">${num(r.rmse.blend * lev * 100, 2)}%／${num(r.rmse.flat * lev * 100, 2)}%</td></tr>`)
