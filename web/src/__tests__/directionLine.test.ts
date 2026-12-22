@@ -57,3 +57,12 @@ describe('limitBand（漲跌停）', () => {
     expect(limitBand(21.24, 0.2, 0.01)).toEqual([17, 25.48]);
   });
 });
+
+import { binomNeed } from '../ui/predictIntraday';
+describe('binomNeed', () => {
+  it('丟銅板要中幾次才算贏過運氣（單尾 5%）', () => {
+    expect(binomNeed(10)).toBe(9);
+    expect(binomNeed(20)).toBe(15);
+    expect(binomNeed(100)).toBe(59);
+  });
+});
