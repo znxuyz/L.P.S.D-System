@@ -382,20 +382,30 @@ async function holidaySchedule(dir: string): Promise<void> {
   for (const yy of [y, y + 1]) {
     try {
       const j = await getJson(`https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date=${yy - 1911}0101&response=json`);
-      for (const r of j?.data ?? []) {
-        const raw = String(r[0] ?? '').trim();
-        const m = raw.match(/^(\d{2,4})[-/](\d{1,2})[-/](\d{1,2})/);
-        if (!m) continue;
-        const yr = Number(m[1]) < 1000 ? Number(m[1]) + 1911 : Number(m[1]);
-        const d = `${yr}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-        const text = `${r[1] ?? ''}${r[2] ?? ''}`;
-        if (/開始交易|最後交易/.test(String(r[1] ?? ''))) continue;
+      const rows: unknown[][] = j?.data ?? j?.tables?.[0]?.data ?? [];
+      let n = 0;
+      for (const r of rows) {
+        // 欄位順序不固定（目前是 名稱、日期、說明），在整列找日期欄
+        const cells = r.map((c) => String(c ?? '').trim());
+        let d = '';
+        let di = -1;
+        for (let i = 0; i < cells.length && !d; i++) {
+          const m = cells[i].match(/^(\d{2,4})\s*[-/年.]\s*(\d{1,2})\s*[-/月.]\s*(\d{1,2})/);
+          if (!m) continue;
+          const yr = Number(m[1]) < 1000 ? Number(m[1]) + 1911 : Number(m[1]);
+          d = `${yr}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+          di = i;
+        }
+        if (!d) continue;
+        const text = cells.filter((_, i) => i !== di).join(' ');
+        if (/開始交易|最後交易|開始集中交易/.test(text) && !/放假|休市|無交易/.test(text)) continue;
         const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
         if (wd === 0 || wd === 6) continue;
-        if (!/無交易|放假|休市|調整放假|補假/.test(text) && !/節|日/.test(String(r[1] ?? ''))) continue;
         old.add(d);
         got++;
+        n++;
       }
+      if (n === 0) console.log(`休市日 ${yy} 沒解析到：stat=${j?.stat} keys=${Object.keys(j ?? {}).join(',')} fields=${JSON.stringify(j?.fields)} 第一列=${JSON.stringify(rows[0])}`);
       await sleep(2000);
     } catch (e) {
       console.log(`休市日 ${yy}：${(e as Error).message}`);
