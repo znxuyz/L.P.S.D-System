@@ -368,6 +368,43 @@ async function ratioHistory(dir: string): Promise<void> {
 }
 
 
+// ------------------------------------------------------------ 休市日（事前存檔判斷「下一個交易日」用）
+
+/**
+ * 證交所公告的休市日（今年＋明年），只留平日、而且「市場無交易」的日子；「開始交易／最後交易」那類是有開市的。
+ * 寫成 holidays.json（日期陣列）。抓不到就保留舊檔，不影響其他資料。
+ */
+async function holidaySchedule(dir: string): Promise<void> {
+  const path = join(dir, 'holidays.json');
+  const old = new Set(readJson<string[]>(path, []));
+  const y = new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
+  let got = 0;
+  for (const yy of [y, y + 1]) {
+    try {
+      const j = await getJson(`https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date=${yy - 1911}0101&response=json`);
+      for (const r of j?.data ?? []) {
+        const raw = String(r[0] ?? '').trim();
+        const m = raw.match(/^(\d{2,4})[-/](\d{1,2})[-/](\d{1,2})/);
+        if (!m) continue;
+        const yr = Number(m[1]) < 1000 ? Number(m[1]) + 1911 : Number(m[1]);
+        const d = `${yr}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+        const text = `${r[1] ?? ''}${r[2] ?? ''}`;
+        if (/開始交易|最後交易/.test(String(r[1] ?? ''))) continue;
+        const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
+        if (wd === 0 || wd === 6) continue;
+        if (!/無交易|放假|休市|調整放假|補假/.test(text) && !/節|日/.test(String(r[1] ?? ''))) continue;
+        old.add(d);
+        got++;
+      }
+      await sleep(2000);
+    } catch (e) {
+      console.log(`休市日 ${yy}：${(e as Error).message}`);
+    }
+  }
+  writeFileSync(path, JSON.stringify([...old].sort()));
+  console.log(`休市日：抓到 ${got} 筆，共 ${old.size} 天`);
+}
+
 // ------------------------------------------------------------ 除權息明細（回測還原股價用）
 
 type ExRow = [string, string, number, number, number, string];
@@ -464,6 +501,7 @@ const dir = process.argv[2] ?? 'data';
 mkdirSync(dir, { recursive: true });
 if (PARTS.has('pe')) await peHistory(dir);
 if (PARTS.has('index')) await taiexHistory(dir);
+if (PARTS.has('index')) await holidaySchedule(dir);
 if (PARTS.has('div')) await exRightsHistory(dir);
 if (PARTS.has('ratios')) await ratioHistory(dir);
 if (PARTS.has('events')) await eventHistory(dir);

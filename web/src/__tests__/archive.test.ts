@@ -27,3 +27,16 @@ describe('早上那份存檔的時間', () => {
     expect(canArchive('2026-11-20', tp('2026-11-23T07:13:00'), true)).toBe(true);
   });
 });
+
+describe('平日休市日', () => {
+  it('12/25 休市：早上那份要等 12/28（一）早上才存', () => {
+    const closed = new Set(['2026-12-25']);
+    expect(canArchive('2026-12-24', tp('2026-12-25T07:00:00'), true, closed)).toBe(false);
+    expect(canArchive('2026-12-24', tp('2026-12-28T07:00:00'), true, closed)).toBe(true);
+    // 晚上那份：放假期間到 12/28 08:45 前都可以
+    expect(canArchive('2026-12-24', tp('2026-12-26T20:00:00'), false, closed)).toBe(true);
+    expect(canArchive('2026-12-24', tp('2026-12-28T09:00:00'), false, closed)).toBe(false);
+    // 沒有休市表時照舊（只跳週末）
+    expect(canArchive('2026-12-24', tp('2026-12-25T07:00:00'), true, new Set())).toBe(true);
+  });
+});

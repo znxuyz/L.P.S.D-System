@@ -8,7 +8,23 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 export { canArchive, MORNING_SUFFIX } from './archiveTime.ts';
-import { MORNING_SUFFIX } from './archiveTime.ts';
+import { MORNING_SUFFIX, setClosedDays } from './archiveTime.ts';
+
+/**
+ * 載入平日休市日（history.ts 從證交所抓的 holidays.json）。已經有收盤資料的日子一定有開市，不算休市（防呆）。
+ */
+export function loadClosedDays(dir: string, tradingDays: Iterable<string>): string[] {
+  let days: string[] = [];
+  try {
+    days = JSON.parse(readFileSync(join(dir, 'holidays.json'), 'utf8')) as string[];
+  } catch {
+    days = [];
+  }
+  const open = new Set(tradingDays);
+  const closed = days.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !open.has(d));
+  setClosedDays(closed);
+  return closed;
+}
 
 /** 寫入存檔；已經存在就不動（回傳 false）。 */
 export function writeArchive(root: string, kind: string, asOf: string, data: unknown): boolean {

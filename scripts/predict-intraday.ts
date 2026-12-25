@@ -62,7 +62,7 @@ import {
   type DiscSpec,
 } from '../web/src/domain/intradayModel.ts';
 import { adjustForSplits, detectSplits } from '../web/src/domain/splits.ts';
-import { canArchive, readPreOpen, writeArchive } from './lib/archive.ts';
+import { canArchive, loadClosedDays, readPreOpen, writeArchive } from './lib/archive.ts';
 import { loadUs, usMove } from './lib/us.ts';
 import { loadTx, nightBar, nightMove } from './lib/txNight.ts';
 import { mean, ridge, standardizer, std } from './lib/ml.ts';
@@ -94,6 +94,7 @@ const fut = new Map<string, number>();
 for (const r of read<{ rows: Array<[string, unknown, unknown, unknown, unknown, number | null]> }>(join(dir, 'market-risk.json'), { rows: [] }).rows) if (r[5] != null) fut.set(r[0], r[5]);
 
 // 只存檔（ARCHIVE_ONLY）而且不在存檔時間內：不用算（整套要跑幾分鐘）
+loadClosedDays(dir, taiex.map((r) => r[0]));
 if (process.env.ARCHIVE_ONLY && !canArchive(taiex[taiex.length - 1][0], Date.now(), !!process.env.ARCHIVE_KIND_SUFFIX)) {
   console.log(`事前存檔：現在不是 ${taiex[taiex.length - 1][0]} 收盤後到下一個交易日開盤前，不算`);
   process.exit(0);
