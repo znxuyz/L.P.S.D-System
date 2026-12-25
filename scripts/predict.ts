@@ -17,7 +17,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adjustForSplits, detectSplits } from '../web/src/domain/splits.ts';
-import { canArchive, readPreOpen, writeArchive } from './lib/archive.ts';
+import { canArchive, loadClosedDays, readPreOpen, writeArchive } from './lib/archive.ts';
 import { COMBO, addMonths, isRebalanceDate, latestKnownMonth, makeSignals, rebalanceDays } from './lib/revSignals.ts';
 import { loadUs, usMove } from './lib/us.ts';
 import { loadTx, nightMove } from './lib/txNight.ts';
@@ -69,6 +69,7 @@ const ixOpen = taiex.map((r) => r[1]);
 const ixClose = taiex.map((r) => r[4]);
 console.log(`日曆 ${T} 天：${cal[0]} ～ ${cal[T - 1]}`);
 // 只存檔（ARCHIVE_ONLY）而且不在存檔時間內：不用算
+loadClosedDays(dir, cal);
 if (process.env.ARCHIVE_ONLY && !canArchive(cal[T - 1], Date.now(), !!process.env.ARCHIVE_KIND_SUFFIX)) {
   console.log(`事前存檔：現在不是 ${cal[T - 1]} 收盤後到下一個交易日開盤前，不算`);
   process.exit(0);
