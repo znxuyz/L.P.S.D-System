@@ -381,7 +381,12 @@ async function holidaySchedule(dir: string): Promise<void> {
   let got = 0;
   for (const yy of [y, y + 1]) {
     try {
-      const j = await getJson(`https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date=${yy - 1911}0101&response=json`);
+      const base = 'https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?response=json';
+      let j = await getJson(`${base}&queryYear=${yy - 1911}`);
+      if (!(j?.data?.length > 0)) {
+        await sleep(2000);
+        j = await getJson(`${base}&date=${yy}0101`);
+      }
       const rows: unknown[][] = j?.data ?? j?.tables?.[0]?.data ?? [];
       let n = 0;
       for (const r of rows) {
@@ -405,7 +410,7 @@ async function holidaySchedule(dir: string): Promise<void> {
         got++;
         n++;
       }
-      if (n === 0) console.log(`休市日 ${yy} 沒解析到：stat=${j?.stat} keys=${Object.keys(j ?? {}).join(',')} fields=${JSON.stringify(j?.fields)} 第一列=${JSON.stringify(rows[0])}`);
+      if (n === 0) console.log(`休市日 ${yy} 沒解析到：stat=${j?.stat} queryYear=${j?.queryYear} total=${j?.total} fields=${JSON.stringify(j?.fields)} 第一列=${JSON.stringify(rows[0])}`);
       await sleep(2000);
     } catch (e) {
       console.log(`休市日 ${yy}：${(e as Error).message}`);
