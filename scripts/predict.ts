@@ -18,6 +18,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adjustForSplits, detectSplits } from '../web/src/domain/splits.ts';
 import { canArchive, loadClosedDays, readPreOpen, writeArchive } from './lib/archive.ts';
+import { firstTradingDayFrom12, nextTradingDay } from './lib/archiveTime.ts';
 import { COMBO, addMonths, isRebalanceDate, latestKnownMonth, makeSignals, rebalanceDays } from './lib/revSignals.ts';
 import { loadUs, usMove } from './lib/us.ts';
 import { loadTx, nightMove } from './lib/txNight.ts';
@@ -892,12 +893,8 @@ const aboveMa200 = (i: number) => {
   for (let j = i - 199; j <= i; j++) sm += ixClose[j];
   return ixClose[i] > sm / 200;
 };
-const nextWeekday = (d: string) => {
-  const x = new Date(`${d}T00:00:00Z`);
-  do x.setUTCDate(x.getUTCDate() + 1);
-  while (x.getUTCDay() === 0 || x.getUTCDay() === 6);
-  return x.toISOString().slice(0, 10);
-};
+// 下一個交易日：跳過週末與證交所平日休市日（holidays.json，第 72 行已載入）
+const nextWeekday = (d: string) => nextTradingDay(d);
 /** 第 i 天（交易日，可以是 T＝下一個交易日）開盤要買的 REV_N 檔與各訊號。 */
 const CAND_N = 30;
 type Flags = { oneOff: boolean; lowBase: boolean; loss: boolean };
@@ -1041,12 +1038,8 @@ const revOut = (() => {
   // 下一個交易日
   const nd = nextWeekday(cal[T - 1]);
   const now = revPicks(T, nd);
-  // 下一次換股日（估計，不含國定假日）：明天就是 → 明天；這個月還沒到 12 日 → 這個月 12 日後第一個平日；否則下個月
-  const firstWeekdayFrom = (ym: string) => {
-    const x = new Date(`${ym}-12T00:00:00Z`);
-    while (x.getUTCDay() === 0 || x.getUTCDay() === 6) x.setUTCDate(x.getUTCDate() + 1);
-    return x.toISOString().slice(0, 10);
-  };
+  // 下一次換股日：明天就是 → 明天；這個月還沒到 12 日 → 這個月 12 日起第一個交易日；否則下個月（跳過週末與平日休市日）
+  const firstWeekdayFrom = (ym: string) => firstTradingDayFrom12(ym);
   const nextReb = isRebalanceDate(nd, cal[T - 1]) ? nd : nd.slice(8) < '12' ? firstWeekdayFrom(nd.slice(0, 7)) : firstWeekdayFrom(addMonths(nd.slice(0, 7), 1));
   console.log(`營收選股：${now.uni} 檔可選，回測 ${periods.length} 期 總報酬 ${r4(comp(periods.map((p) => p[1])))} vs 大盤 ${r4(comp(periods.map((p) => p[2])))}（${((Date.now() - t0r) / 1000).toFixed(1)}s）`);
   // 歷史模擬存檔：換股日前一天
