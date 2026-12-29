@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canArchive } from '../../../scripts/lib/archiveTime';
+import { canArchive, firstTradingDayFrom12, nextTradingDay } from '../../../scripts/lib/archiveTime';
 
 /** 台北時間 → epoch ms */
 const tp = (s: string) => Date.parse(`${s}+08:00`);
@@ -38,5 +38,18 @@ describe('平日休市日', () => {
     expect(canArchive('2026-12-24', tp('2026-12-28T09:00:00'), false, closed)).toBe(false);
     // 沒有休市表時照舊（只跳週末）
     expect(canArchive('2026-12-24', tp('2026-12-25T07:00:00'), true, new Set())).toBe(true);
+  });
+});
+
+describe('下一個交易日跳過休市日', () => {
+  const closed = new Set(['2027-01-01', '2027-02-11', '2027-02-12']);
+  it('12/31 之後是 1/4（1/1 元旦、1/2～1/3 週末）', () => {
+    expect(nextTradingDay('2026-12-31', closed)).toBe('2027-01-04');
+    expect(nextTradingDay('2026-12-31', new Set())).toBe('2027-01-01');
+  });
+  it('換股日：12 日休市就順延', () => {
+    expect(firstTradingDayFrom12('2027-02', closed)).toBe('2027-02-15');
+    expect(firstTradingDayFrom12('2027-01', closed)).toBe('2027-01-12');
+    expect(firstTradingDayFrom12('2026-12', closed)).toBe('2026-12-14');
   });
 });
